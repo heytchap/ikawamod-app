@@ -1,21 +1,25 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import AddAlarmIcon from "@mui/icons-material/AddAlarm";
 import BookmarkAddIcon from "@mui/icons-material/BookmarkAdd";
 import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
 import FlagIcon from "@mui/icons-material/Flag";
 import StopCircleIcon from "@mui/icons-material/StopCircle";
 import TrackChangesIcon from "@mui/icons-material/TrackChanges";
+import VolumeOffIcon from "@mui/icons-material/VolumeOff";
+import VolumeUpIcon from "@mui/icons-material/VolumeUp";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import Divider from "@mui/material/Divider";
 import FormControl from "@mui/material/FormControl";
+import FormControlLabel from "@mui/material/FormControlLabel";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Paper from "@mui/material/Paper";
 import Select from "@mui/material/Select";
 import Stack from "@mui/material/Stack";
+import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { Line } from "react-chartjs-2";
@@ -32,6 +36,7 @@ interface SmoothnessDiagnosticsCardProps {
     bleConnected: boolean;
     bleBusy: boolean;
     hasActiveProfile: boolean;
+    activeProfileEndSeconds: number | null;
     savedLogs: SavedRoastLog[];
     firstCrackSeconds: number | null;
     onMarkFirstCrack: () => void;
@@ -70,12 +75,36 @@ function computeRollingRorSeries(
     return out;
 }
 
+function playTone(freqHz: number, durationMs = 110, gain = 0.08): void {
+    try {
+        const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext })
+                .webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const amp = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = freqHz;
+        amp.gain.value = gain;
+        osc.connect(amp);
+        amp.connect(ctx.destination);
+        osc.start();
+        osc.stop(ctx.currentTime + durationMs / 1000);
+        setTimeout(() => void ctx.close(), durationMs + 100);
+    } catch {
+        // Ignore audio autoplay/context restrictions
+    }
+}
+
 export function SmoothnessDiagnosticsCard({
     samples,
     tempUnit,
     bleConnected,
     bleBusy,
     hasActiveProfile,
+    activeProfileEndSeconds,
     savedLogs,
     firstCrackSeconds,
     onMarkFirstCrack,
@@ -89,7 +118,10 @@ export function SmoothnessDiagnosticsCard({
     const [targetDevMode, setTargetDevMode] = useState<"seconds" | "dtr">("seconds");
     const [targetDevSeconds, setTargetDevSeconds] = useState<number>(43);
     const [targetDtrPct, setTargetDtrPct] = useState<number>(18);
+    const [audioCuesEnabled, setAudioCuesEnabled] = useState<boolean>(false);
     const [liveActionMsg, setLiveActionMsg] = useState<string | null>(null);
+    const lastBeepSecondRef = useRef<number | null>(null);
+    const lastWarnTimeRef = useRef<number>(0);
 
     const metrics = useMemo(() => computeSmoothnessMetrics(samples), [samples]);
     const latest = samples.length > 0 ? samples[samples.length - 1] : null;
@@ -140,6 +172,26 @@ export function SmoothnessDiagnosticsCard({
         [samples, referenceLog],
     );
 
+    // Thermal Soak "Ready-to-Charge" check against Reference Roast initial state
+    const thermalSoak = useMemo(() => {
+        if (!latest || !referenceLog || referenceLog.samples.length === 0) {
+            return null;
+        }
+        const refStart = referenceLog.samples[0];
+        const boardDelta =
+            latest.boardTempC !== null && refStart.boardTempC !== null
+                ? latest.boardTempC - refStart.boardTempC
+                : null;
+        const inletDelta = latest.tempC - refStart.tempC;
+        const boardOk = boardDelta === null || Math.abs(boardDelta) <= 3;
+        const inletOk = Math.abs(inletDelta) <= 5;
+        return {
+            ready: boardOk && inletOk,
+            boardDelta,
+            inletDelta,
+        };
+    }, [latest, referenceLog]);
+
     const currentTime = latest?.roastTimeSeconds ?? 0;
     const devSeconds =
         firstCrackSeconds !== null && currentTime >= firstCrackSeconds
@@ -159,6 +211,35 @@ export function SmoothnessDiagnosticsCard({
         const frac = Math.min(0.45, Math.max(0.05, targetDtrPct / 100));
         return Math.round(firstCrackSeconds / (1 - frac));
     }, [firstCrackSeconds, targetDevMode, targetDevSeconds, targetDtrPct]);
+
+    // Optional Web Audio cues: 10s drop countdown + >4°C tracking alert
+    const dropCueTime = computedTargetDropSec ?? activeProfileEndSeconds;
+    useEffect(() => {
+        if (!audioCuesEnabled || !latest) return;
+        const t = latest.roastTimeSeconds;
+        if (dropCueTime !== null && t > 5) {
+            const remaining = Math.round(dropCueTime - t);
+            if (
+                (remaining === 10 ||
+                    remaining === 5 ||
+                    remaining === 3 ||
+                    remaining === 2 ||
+                    remaining === 1 ||
+                    remaining === 0) &&
+                lastBeepSecondRef.current !== remaining
+            ) {
+                lastBeepSecondRef.current = remaining;
+                playTone(remaining === 0 ? 1046 : 784, remaining === 0 ? 220 : 90);
+            }
+        }
+        if (t > 15 && Math.abs(latest.tempC - latest.setpointC) > 4) {
+            const now = Date.now();
+            if (now - lastWarnTimeRef.current > 15000) {
+                lastWarnTimeRef.current = now;
+                playTone(330, 140);
+            }
+        }
+    }, [audioCuesEnabled, latest, dropCueTime]);
 
     const rorAndRefChartData = useMemo(() => {
         const datasets: any[] = [
@@ -290,7 +371,31 @@ export function SmoothnessDiagnosticsCard({
                         Development / Extend / Drop Now, and PID-J smoothness metrics.
                     </Typography>
                 </Box>
-                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap alignItems="center">
+                    <FormControlLabel
+                        control={
+                            <Switch
+                                size="small"
+                                checked={audioCuesEnabled}
+                                onChange={(e) => {
+                                    const next = e.target.checked;
+                                    setAudioCuesEnabled(next);
+                                    if (next) playTone(660, 80);
+                                }}
+                            />
+                        }
+                        label={
+                            <Stack direction="row" spacing={0.5} alignItems="center">
+                                {audioCuesEnabled ? (
+                                    <VolumeUpIcon fontSize="small" />
+                                ) : (
+                                    <VolumeOffIcon fontSize="small" />
+                                )}
+                                <Typography variant="caption">Audio Cues</Typography>
+                            </Stack>
+                        }
+                        sx={{ mr: 0.5 }}
+                    />
                     <Button
                         size="small"
                         variant="contained"
@@ -389,6 +494,21 @@ export function SmoothnessDiagnosticsCard({
                                   : "error"
                         }
                         label={`Repeatability: ${repeatability.scorePct.toFixed(0)}% (RMS ${repeatability.rmsDiffC.toFixed(2)}°C)`}
+                    />
+                )}
+                {thermalSoak && currentTime < 5 && (
+                    <Chip
+                        color={thermalSoak.ready ? "success" : "warning"}
+                        variant={thermalSoak.ready ? "filled" : "outlined"}
+                        label={
+                            thermalSoak.ready
+                                ? "Thermal Soak: Ready to Charge"
+                                : `Soak Δ: Inlet ${thermalSoak.inletDelta >= 0 ? "+" : ""}${thermalSoak.inletDelta.toFixed(1)}°C${
+                                      thermalSoak.boardDelta !== null
+                                          ? ` · Board ${thermalSoak.boardDelta >= 0 ? "+" : ""}${thermalSoak.boardDelta.toFixed(1)}°C`
+                                          : ""
+                                  }`
+                        }
                     />
                 )}
                 <Chip

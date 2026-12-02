@@ -2238,6 +2238,13 @@ export default function App({
                         bleConnected={bleConnected}
                         bleBusy={bleBusy}
                         hasActiveProfile={Boolean(bleLoadedProfile || profile)}
+                        activeProfileEndSeconds={(() => {
+                            const pts = (overlayProfile?.curve_points ||
+                                []) as Point[];
+                            return pts.length > 0
+                                ? pts[pts.length - 1].x / 10
+                                : null;
+                        })()}
                         savedLogs={roastLogs}
                         firstCrackSeconds={firstCrackSeconds}
                         onMarkFirstCrack={() => {
