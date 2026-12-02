@@ -2160,6 +2160,13 @@ export default function App({
                             prev.filter((p) => p.id !== id),
                         )
                     }
+                    onUpdateLog={(id, patch) =>
+                        setRoastLogs((prev) =>
+                            prev.map((l) =>
+                                l.id === id ? { ...l, ...patch } : l,
+                            ),
+                        )
+                    }
                     onDeleteLog={(id) =>
                         setRoastLogs((prev) => prev.filter((l) => l.id !== id))
                     }

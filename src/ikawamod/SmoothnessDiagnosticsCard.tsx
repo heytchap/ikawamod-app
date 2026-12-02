@@ -19,7 +19,11 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { Line } from "react-chartjs-2";
-import { computeSmoothnessMetrics } from "./algorithms";
+import {
+    computeRepeatabilityScore,
+    computeSmoothnessMetrics,
+    estimateVirtualBeanCurve,
+} from "./algorithms";
 import type { SavedRoastLog, TelemetryLogSample } from "./types";
 
 interface SmoothnessDiagnosticsCardProps {
@@ -105,6 +109,37 @@ export function SmoothnessDiagnosticsCard({
             ? rorSeries[rorSeries.length - 1].rorCPerMin
             : null;
 
+    const virtualBeanSeries = useMemo(() => {
+        if (samples.length < 2) return [];
+        return estimateVirtualBeanCurve(
+            samples.map((s) => ({
+                t: s.roastTimeSeconds,
+                tempC: s.tempC,
+                fanPct: (s.fanRaw / 255) * 100,
+            })),
+            {
+                batchGrams: 50,
+                ambientTempC: samples[0]?.tempC
+                    ? Math.min(35, Math.max(10, samples[0].tempC))
+                    : 22,
+                firstCrackSeconds,
+            },
+        );
+    }, [samples, firstCrackSeconds]);
+
+    const latestVirtualBean =
+        virtualBeanSeries.length > 0
+            ? virtualBeanSeries[virtualBeanSeries.length - 1]
+            : null;
+
+    const repeatability = useMemo(
+        () =>
+            referenceLog
+                ? computeRepeatabilityScore(samples, referenceLog.samples)
+                : null,
+        [samples, referenceLog],
+    );
+
     const currentTime = latest?.roastTimeSeconds ?? 0;
     const devSeconds =
         firstCrackSeconds !== null && currentTime >= firstCrackSeconds
@@ -166,6 +201,21 @@ export function SmoothnessDiagnosticsCard({
                     })),
                 borderColor: "#7b1fa2",
                 borderWidth: 2,
+                pointRadius: 0,
+                yAxisID: "temp",
+            });
+        }
+
+        if (virtualBeanSeries.length > 1) {
+            datasets.push({
+                label: `Est. Virtual Bean (°${tempUnit})`,
+                data: virtualBeanSeries.map((v) => ({
+                    x: v.t,
+                    y: toDisplayTemp(v.beanTempC),
+                })),
+                borderColor: "#5e35b1",
+                borderDash: [3, 3],
+                borderWidth: 1.8,
                 pointRadius: 0,
                 yAxisID: "temp",
             });
@@ -318,6 +368,29 @@ export function SmoothnessDiagnosticsCard({
                               : "error"
                     }
                 />
+                <Chip
+                    variant="outlined"
+                    label={`Energy: ${metrics.totalEnergyKj.toFixed(1)} kJ`}
+                />
+                {latestVirtualBean && (
+                    <Chip
+                        variant="outlined"
+                        color="secondary"
+                        label={`Est. Bean: ${toDisplayTemp(latestVirtualBean.beanTempC).toFixed(1)}°${tempUnit}`}
+                    />
+                )}
+                {repeatability && (
+                    <Chip
+                        color={
+                            repeatability.scorePct >= 90
+                                ? "success"
+                                : repeatability.scorePct >= 75
+                                  ? "warning"
+                                  : "error"
+                        }
+                        label={`Repeatability: ${repeatability.scorePct.toFixed(0)}% (RMS ${repeatability.rmsDiffC.toFixed(2)}°C)`}
+                    />
+                )}
                 <Chip
                     variant="outlined"
                     label={`RMS Err: ${metrics.rmsTrackingErrorC.toFixed(2)}°C`}

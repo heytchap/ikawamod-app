@@ -28,6 +28,8 @@ import type { IkawaProfile } from "../types/profile";
 import {
     compileBurnerStepsToProfile,
     compileRoRSegmentsToProfile,
+    computeBatchAmbientOffsetC,
+    estimateVirtualBeanCurve,
 } from "./algorithms";
 import type {
     BuilderSpec,
@@ -118,7 +120,20 @@ export function PrecisionBuilderPanel({
     );
     const [constantFanLock, setConstantFanLock] = useState<boolean>(true);
     const [steadyFanPercent, setSteadyFanPercent] = useState<number>(75);
+    const [batchGrams, setBatchGrams] = useState<number>(50);
+    const [ambientTempC, setAmbientTempC] = useState<number>(22);
+    const [applyBatchCompensation, setApplyBatchCompensation] =
+        useState<boolean>(false);
+    const [showVirtualBean, setShowVirtualBean] = useState<boolean>(true);
     const [savedBanner, setSavedBanner] = useState<string | null>(null);
+
+    const envOffsetC = useMemo(
+        () =>
+            applyBatchCompensation
+                ? computeBatchAmbientOffsetC(batchGrams, ambientTempC)
+                : 0,
+        [applyBatchCompensation, batchGrams, ambientTempC],
+    );
 
     const effectiveRorSpec: RoRBuilderSpec = useMemo(
         () =>
@@ -152,13 +167,44 @@ export function PrecisionBuilderPanel({
     const activeSpec: BuilderSpec =
         mode === "ror" ? effectiveRorSpec : effectiveBurnerSpec;
 
-    const compiled = useMemo(
-        () =>
+    const compiled = useMemo(() => {
+        const base =
             mode === "ror"
                 ? compileRoRSegmentsToProfile(effectiveRorSpec)
-                : compileBurnerStepsToProfile(effectiveBurnerSpec),
-        [mode, effectiveRorSpec, effectiveBurnerSpec],
-    );
+                : compileBurnerStepsToProfile(effectiveBurnerSpec);
+        if (Math.abs(envOffsetC) < 0.05) return base;
+        const deltaRaw = Math.round(envOffsetC * 10);
+        return {
+            ...base,
+            runwayTempSeries: base.runwayTempSeries.map((p) => ({
+                ...p,
+                tempC: Math.min(285, Math.max(30, p.tempC + envOffsetC)),
+            })),
+            effectiveDropTempC: Math.min(
+                285,
+                Math.max(30, base.effectiveDropTempC + envOffsetC),
+            ),
+            profile: {
+                ...base.profile,
+                curve_points: base.profile.curve_points.map((pt) => ({
+                    ...pt,
+                    y: Math.min(2850, Math.max(300, pt.y + deltaRaw)),
+                })),
+            },
+        };
+    }, [mode, effectiveRorSpec, effectiveBurnerSpec, envOffsetC]);
+
+    const virtualBeanSeries = useMemo(() => {
+        const inletWithFan = compiled.runwayTempSeries.map((p, idx) => ({
+            t: p.t,
+            tempC: p.tempC,
+            fanPct: compiled.runwayFanSeries[idx]?.fanPct ?? steadyFanPercent,
+        }));
+        return estimateVirtualBeanCurve(inletWithFan, {
+            batchGrams,
+            ambientTempC,
+        });
+    }, [compiled, batchGrams, ambientTempC, steadyFanPercent]);
 
     const toDisplayTemp = (c: number) =>
         tempUnit === "F" ? (c * 9) / 5 + 32 : c;
@@ -198,6 +244,12 @@ export function PrecisionBuilderPanel({
             x: p.x / 10,
             y: (p.y / 255) * 100,
         }));
+        const virtualBeanPts = virtualBeanSeries
+            .filter((p) => p.t <= dropT + 5)
+            .map((p) => ({
+                x: p.t,
+                y: toDisplayTemp(p.beanTempC),
+            }));
 
         return {
             datasets: [
@@ -219,6 +271,19 @@ export function PrecisionBuilderPanel({
                     pointRadius: 4,
                     tension: 0.1,
                 },
+                ...(showVirtualBean
+                    ? [
+                          {
+                              label: `Est. Virtual Bean Temp (${batchGrams}g)`,
+                              data: virtualBeanPts,
+                              borderColor: "#7b1fa2",
+                              borderWidth: 2,
+                              borderDash: [3, 3],
+                              pointRadius: 0,
+                              tension: 0.2,
+                          },
+                      ]
+                    : []),
                 {
                     label: "Drop Point",
                     data: [{ x: dropT, y: dropTemp }],
@@ -238,7 +303,7 @@ export function PrecisionBuilderPanel({
                 },
             ],
         };
-    }, [compiled, tempUnit]);
+    }, [compiled, virtualBeanSeries, showVirtualBean, batchGrams, tempUnit]);
 
     return (
         <Stack spacing={2.5}>
@@ -434,6 +499,88 @@ export function PrecisionBuilderPanel({
                                 sx={{ width: 135 }}
                             />
                         )}
+                    </Stack>
+                </Stack>
+            </Paper>
+
+            {/* Batch Weight, Ambient Compensation & Virtual Bean Preview */}
+            <Paper variant="outlined" sx={{ p: 2 }}>
+                <Stack
+                    direction={{ xs: "column", md: "row" }}
+                    justifyContent="space-between"
+                    alignItems={{ xs: "flex-start", md: "center" }}
+                    spacing={1.5}
+                >
+                    <Box>
+                        <Typography variant="subtitle1" fontWeight={700}>
+                            Virtual Bean Model & Batch/Ambient Scaler
+                        </Typography>
+                        <Typography variant="body2" color="text.secondary">
+                            Estimate bean heating curve for your batch weight and
+                            optionally apply energy-balance compensation vs. a 50g /
+                            22°C baseline.
+                        </Typography>
+                    </Box>
+                    <Stack
+                        direction="row"
+                        spacing={1.25}
+                        alignItems="center"
+                        flexWrap="wrap"
+                        useFlexGap
+                    >
+                        <TextField
+                            size="small"
+                            type="number"
+                            label="Batch (g)"
+                            value={batchGrams}
+                            onChange={(e) =>
+                                setBatchGrams(
+                                    Math.min(
+                                        100,
+                                        Math.max(25, Number(e.target.value) || 50),
+                                    ),
+                                )
+                            }
+                            sx={{ width: 100 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label={`Ambient (°${tempUnit})`}
+                            value={Math.round(toDisplayTemp(ambientTempC))}
+                            onChange={(e) =>
+                                setAmbientTempC(
+                                    fromDisplayTemp(Number(e.target.value) || 22),
+                                )
+                            }
+                            sx={{ width: 120 }}
+                        />
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={showVirtualBean}
+                                    onChange={(e) =>
+                                        setShowVirtualBean(e.target.checked)
+                                    }
+                                    size="small"
+                                />
+                            }
+                            label="Virtual Bean"
+                        />
+                        <FormControlLabel
+                            control={
+                                <Switch
+                                    checked={applyBatchCompensation}
+                                    onChange={(e) =>
+                                        setApplyBatchCompensation(
+                                            e.target.checked,
+                                        )
+                                    }
+                                    size="small"
+                                />
+                            }
+                            label={`Auto-Offset (${envOffsetC >= 0 ? "+" : ""}${(tempUnit === "F" ? envOffsetC * 1.8 : envOffsetC).toFixed(1)}°${tempUnit})`}
+                        />
                     </Stack>
                 </Stack>
             </Paper>

@@ -44,6 +44,7 @@ interface LibraryPanelProps {
     onLoadBuilderSpec: (spec: BuilderSpec) => void;
     onDuplicateProfile: (id: string) => void;
     onDeleteProfile: (id: string) => void;
+    onUpdateLog: (id: string, patch: Partial<SavedRoastLog>) => void;
     onDeleteLog: (id: string) => void;
     onImportLibrary: (data: {
         profiles: LibraryProfile[];
@@ -67,6 +68,7 @@ export function LibraryPanel({
     onLoadBuilderSpec,
     onDuplicateProfile,
     onDeleteProfile,
+    onUpdateLog,
     onDeleteLog,
     onImportLibrary,
 }: LibraryPanelProps) {
@@ -740,12 +742,108 @@ export function LibraryPanel({
                                                 size="small"
                                                 label={`Heater σ: ${log.metrics.heaterStdDev.toFixed(1)}%`}
                                             />
+                                            {typeof log.metrics.totalEnergyKj ===
+                                                "number" && (
+                                                <Chip
+                                                    size="small"
+                                                    variant="outlined"
+                                                    label={`${log.metrics.totalEnergyKj.toFixed(1)} kJ`}
+                                                />
+                                            )}
+                                            {log.weightLossPct != null && (
+                                                <Chip
+                                                    size="small"
+                                                    color="primary"
+                                                    label={`Loss: ${log.weightLossPct.toFixed(1)}%`}
+                                                />
+                                            )}
+                                            {log.cuppingRating != null && (
+                                                <Chip
+                                                    size="small"
+                                                    color="secondary"
+                                                    label={`★ ${log.cuppingRating}/5`}
+                                                />
+                                            )}
                                             {log.metrics.fanRpmRmsError !== null && (
                                                 <Chip
                                                     size="small"
                                                     label={`Fan RPM Err: ${Math.round(log.metrics.fanRpmRmsError)}`}
                                                 />
                                             )}
+                                        </Stack>
+                                        <Stack
+                                            direction={{ xs: "column", sm: "row" }}
+                                            spacing={1}
+                                            sx={{ mt: 1.25 }}
+                                        >
+                                            <TextField
+                                                size="small"
+                                                type="number"
+                                                label="Green (g)"
+                                                value={log.batchGrams || 50}
+                                                onChange={(e) => {
+                                                    const g =
+                                                        Number(e.target.value) || 50;
+                                                    const r = log.roastedGrams;
+                                                    const wl =
+                                                        r && g > 0
+                                                            ? ((g - r) / g) * 100
+                                                            : null;
+                                                    onUpdateLog(log.id, {
+                                                        batchGrams: g,
+                                                        weightLossPct: wl,
+                                                    });
+                                                }}
+                                                sx={{ width: 95 }}
+                                            />
+                                            <TextField
+                                                size="small"
+                                                type="number"
+                                                label="Roasted (g)"
+                                                value={log.roastedGrams ?? ""}
+                                                onChange={(e) => {
+                                                    const raw = e.target.value;
+                                                    const r = raw
+                                                        ? Number(raw)
+                                                        : null;
+                                                    const g = log.batchGrams || 50;
+                                                    const wl =
+                                                        r && g > 0
+                                                            ? ((g - r) / g) * 100
+                                                            : null;
+                                                    onUpdateLog(log.id, {
+                                                        roastedGrams: r,
+                                                        weightLossPct: wl,
+                                                    });
+                                                }}
+                                                sx={{ width: 105 }}
+                                            />
+                                            <TextField
+                                                size="small"
+                                                type="number"
+                                                label="Rating (1-5)"
+                                                inputProps={{ min: 1, max: 5, step: 0.5 }}
+                                                value={log.cuppingRating ?? ""}
+                                                onChange={(e) =>
+                                                    onUpdateLog(log.id, {
+                                                        cuppingRating: e.target.value
+                                                            ? Number(e.target.value)
+                                                            : null,
+                                                    })
+                                                }
+                                                sx={{ width: 105 }}
+                                            />
+                                            <TextField
+                                                size="small"
+                                                label="Cupping & Color Notes"
+                                                value={log.notes || ""}
+                                                onChange={(e) =>
+                                                    onUpdateLog(log.id, {
+                                                        notes: e.target.value,
+                                                    })
+                                                }
+                                                sx={{ minWidth: 220, flexGrow: 1 }}
+                                            />
                                         </Stack>
                                     </Box>
                                     <Stack direction="row" spacing={0.75}>

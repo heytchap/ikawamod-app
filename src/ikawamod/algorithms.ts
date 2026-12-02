@@ -389,6 +389,7 @@ export function computeSmoothnessMetrics(
             heaterStdDev: 0,
             fanRpmRmsError: null,
             durationSeconds: 0,
+            totalEnergyKj: 0,
         };
     }
 
@@ -460,5 +461,168 @@ export function computeSmoothnessMetrics(
         durationSeconds:
             samples[samples.length - 1].roastTimeSeconds -
             samples[0].roastTimeSeconds,
+        totalEnergyKj: computeTotalEnergyKj(samples),
     };
+}
+
+/**
+ * Integrate heater output (%) * rated wattage (1400W on Home/Pro v4 120V) over time -> kJ.
+ */
+export function computeTotalEnergyKj(
+    samples: TelemetryLogSample[],
+    heaterWatts = 1400,
+): number {
+    if (samples.length < 2) return 0;
+    let joules = 0;
+    for (let i = 1; i < samples.length; i++) {
+        const prev = samples[i - 1];
+        const curr = samples[i];
+        const dt = curr.roastTimeSeconds - prev.roastTimeSeconds;
+        if (dt <= 0 || dt > 10) continue;
+        const hPrev = prev.heaterPct ?? 0;
+        const hCurr = curr.heaterPct ?? 0;
+        const avgFrac = clamp((hPrev + hCurr) / 200, 0, 1);
+        joules += avgFrac * heaterWatts * dt;
+    }
+    return joules / 1000;
+}
+
+export interface VirtualBeanPoint {
+    t: number;
+    beanTempC: number;
+    beanRorCPerMin: number;
+}
+
+/**
+ * Convective fluid-bed Virtual Bean Temp & Bean RoR estimator.
+ *
+ * Models bean-bed temperature from inlet air temperature, fan speed, and batch mass,
+ * including an evaporative drying plateau around 95–115°C (latent heat of moisture).
+ */
+export function estimateVirtualBeanCurve(
+    inletSeries: { t: number; tempC: number; fanPct?: number }[],
+    options?: {
+        batchGrams?: number;
+        ambientTempC?: number;
+        firstCrackSeconds?: number | null;
+    },
+): VirtualBeanPoint[] {
+    if (inletSeries.length === 0) return [];
+    const batchGrams = clamp(options?.batchGrams ?? 50, 20, 120);
+    const ambientC = options?.ambientTempC ?? 22;
+
+    // Base convective time constant calibrated for 50g at 75% fan (~52s)
+    // Scales linearly with bean mass and inversely with airflow factor
+    let beanTemp = ambientC;
+    const rawPts: { t: number; beanTempC: number }[] = [
+        { t: inletSeries[0].t, beanTempC: beanTemp },
+    ];
+
+    for (let i = 1; i < inletSeries.length; i++) {
+        const prev = inletSeries[i - 1];
+        const curr = inletSeries[i];
+        const dt = curr.t - prev.t;
+        if (dt <= 0) continue;
+
+        const tInlet = (prev.tempC + curr.tempC) / 2;
+        const fanNorm = clamp((curr.fanPct ?? 75) / 100, 0.35, 1);
+        const airflowFactor = 0.4 + 0.6 * fanNorm;
+
+        // Effective thermal time constant (s): heavier batch heats slower; higher fan transfers faster
+        let tau = 52 * (batchGrams / 50) * (0.85 / airflowFactor);
+
+        // Evaporative drying plateau around 95–115°C absorbs latent heat (slows dT/dt)
+        if (beanTemp >= 92 && beanTemp <= 118) {
+            const dist = Math.abs(beanTemp - 104) / 14;
+            const dryingFactor = 1 + 0.55 * Math.max(0, 1 - dist);
+            tau *= dryingFactor;
+        }
+
+        const dT = ((tInlet - beanTemp) / tau) * dt;
+        beanTemp = clamp(beanTemp + dT, ambientC, tInlet);
+        rawPts.push({ t: curr.t, beanTempC: beanTemp });
+    }
+
+    // Optional anchor to 198°C at Mark 1C if provided
+    let scaleFactor = 1;
+    if (
+        options?.firstCrackSeconds !== undefined &&
+        options?.firstCrackSeconds !== null &&
+        options.firstCrackSeconds > 30
+    ) {
+        const fcPt = rawPts.find((p) => p.t >= options.firstCrackSeconds!);
+        if (fcPt && fcPt.beanTempC > ambientC + 40) {
+            const targetFcC = 198;
+            scaleFactor = clamp(
+                (targetFcC - ambientC) / (fcPt.beanTempC - ambientC),
+                0.75,
+                1.25,
+            );
+        }
+    }
+
+    const anchored = rawPts.map((p) => ({
+        t: p.t,
+        beanTempC: ambientC + (p.beanTempC - ambientC) * scaleFactor,
+    }));
+
+    return anchored.map((p, idx) => {
+        if (idx === 0) return { t: p.t, beanTempC: p.beanTempC, beanRorCPerMin: 0 };
+        let j = idx - 1;
+        while (j > 0 && p.t - anchored[j].t < 15) j--;
+        const dt = p.t - anchored[j].t;
+        const ror =
+            dt >= 2 ? ((p.beanTempC - anchored[j].beanTempC) / dt) * 60 : 0;
+        return {
+            t: p.t,
+            beanTempC: p.beanTempC,
+            beanRorCPerMin: ror,
+        };
+    });
+}
+
+/**
+ * Compute Repeatability Score (0-100%) comparing live/saved samples against a Reference Roast.
+ */
+export function computeRepeatabilityScore(
+    current: TelemetryLogSample[],
+    reference: TelemetryLogSample[],
+): { scorePct: number; rmsDiffC: number; currentDeltaC: number | null } | null {
+    if (current.length < 3 || reference.length < 3) return null;
+    const refSeries = reference.map((s) => ({ t: s.roastTimeSeconds, val: s.tempC }));
+    const maxRefT = refSeries[refSeries.length - 1].t;
+
+    let sumSq = 0;
+    let count = 0;
+    let lastDelta: number | null = null;
+
+    for (const s of current) {
+        if (s.roastTimeSeconds > maxRefT) continue;
+        const refTemp = interpolateSeries(refSeries, s.roastTimeSeconds);
+        const diff = s.tempC - refTemp;
+        sumSq += diff * diff;
+        count++;
+        lastDelta = diff;
+    }
+    if (count === 0) return null;
+    const rmsDiffC = Math.sqrt(sumSq / count);
+    // 0°C RMS diff = 100%, 5°C RMS diff = 50%, >=10°C = 0%
+    const scorePct = clamp(100 - rmsDiffC * 10, 0, 100);
+    return { scorePct, rmsDiffC, currentDeltaC: lastDelta };
+}
+
+/**
+ * Compute recommended inlet temperature offset (°C) to compensate for batch weight
+ * or ambient temperature differences vs. a 50g / 22°C baseline.
+ */
+export function computeBatchAmbientOffsetC(
+    batchGrams: number,
+    ambientTempC: number,
+    baselineGrams = 50,
+    baselineAmbientC = 22,
+): number {
+    // ~+0.35°C per extra gram above 50g; ~+0.25°C per °C colder ambient
+    const massOffset = (batchGrams - baselineGrams) * 0.35;
+    const ambOffset = (baselineAmbientC - ambientTempC) * 0.25;
+    return Number(clamp(massOffset + ambOffset, -15, 15).toFixed(1));
 }

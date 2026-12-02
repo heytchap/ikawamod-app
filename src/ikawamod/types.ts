@@ -25,6 +25,8 @@ export interface SmoothnessMetrics {
     heaterStdDev: number;
     fanRpmRmsError: number | null;
     durationSeconds: number;
+    /** Estimated total heater energy delivered in kJ (assuming 1400W rated heater) */
+    totalEnergyKj: number;
 }
 
 export type DropTriggerMode = "none" | "total_time" | "after_1c" | "target_temp";
@@ -109,6 +111,10 @@ export interface SavedRoastLog {
     roastedAt: string;
     beanOrigin: string;
     batchGrams: number;
+    roastedGrams?: number | null;
+    weightLossPct?: number | null;
+    roastColor?: string;
+    cuppingRating?: number | null;
     notes: string;
     firstCrackSeconds: number | null;
     dropSeconds: number | null;
