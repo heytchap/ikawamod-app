@@ -35,6 +35,17 @@ interface SmoothnessDiagnosticsCardProps {
     tempUnit: "C" | "F";
     bleConnected: boolean;
     bleBusy: boolean;
+    telemetryRunning: boolean;
+    lastTelemetryAtMs: number | null;
+    profileVerifyStatus: {
+        ok: boolean;
+        message: string;
+        checkedAt: string;
+    } | null;
+    warmupProfileName: string | null;
+    cooldownProfileName: string | null;
+    onSendWarmupProfile: () => void;
+    onSendCooldownProfile: () => void;
     hasActiveProfile: boolean;
     activeProfileEndSeconds: number | null;
     savedLogs: SavedRoastLog[];
@@ -103,6 +114,13 @@ export function SmoothnessDiagnosticsCard({
     tempUnit,
     bleConnected,
     bleBusy,
+    telemetryRunning,
+    lastTelemetryAtMs,
+    profileVerifyStatus,
+    warmupProfileName,
+    cooldownProfileName,
+    onSendWarmupProfile,
+    onSendCooldownProfile,
     hasActiveProfile,
     activeProfileEndSeconds,
     savedLogs,
@@ -119,9 +137,24 @@ export function SmoothnessDiagnosticsCard({
     const [targetDevSeconds, setTargetDevSeconds] = useState<number>(43);
     const [targetDtrPct, setTargetDtrPct] = useState<number>(18);
     const [audioCuesEnabled, setAudioCuesEnabled] = useState<boolean>(false);
+    const [warmupDismissed, setWarmupDismissed] = useState<boolean>(false);
+    const [nowMs, setNowMs] = useState<number>(() => Date.now());
     const [liveActionMsg, setLiveActionMsg] = useState<string | null>(null);
     const lastBeepSecondRef = useRef<number | null>(null);
     const lastWarnTimeRef = useRef<number>(0);
+
+    // Tick every second while telemetry is active to detect stale BLE packets (>3s)
+    useEffect(() => {
+        if (!telemetryRunning) return;
+        const id = window.setInterval(() => setNowMs(Date.now()), 1000);
+        return () => window.clearInterval(id);
+    }, [telemetryRunning]);
+
+    const telemetryAgeSec =
+        telemetryRunning && lastTelemetryAtMs !== null
+            ? (nowMs - lastTelemetryAtMs) / 1000
+            : null;
+    const isTelemetryStale = telemetryAgeSec !== null && telemetryAgeSec > 3.5;
 
     const metrics = useMemo(() => computeSmoothnessMetrics(samples), [samples]);
     const latest = samples.length > 0 ? samples[samples.length - 1] : null;
@@ -244,7 +277,7 @@ export function SmoothnessDiagnosticsCard({
     const rorAndRefChartData = useMemo(() => {
         const datasets: any[] = [
             {
-                label: `Live Inlet Temp (°${tempUnit})`,
+                label: `Measured Raw Inlet Temp (°${tempUnit})`,
                 data: samples.map((s) => ({
                     x: s.roastTimeSeconds,
                     y: toDisplayTemp(s.tempC),
@@ -252,10 +285,11 @@ export function SmoothnessDiagnosticsCard({
                 borderColor: "#d84315",
                 borderWidth: 2,
                 pointRadius: 0,
+                tension: 0,
                 yAxisID: "temp",
             },
             {
-                label: `Live RoR (°${tempUnit}/min)`,
+                label: `Est. Inlet RoR (°${tempUnit}/min)`,
                 data: rorSeries.map((r) => ({
                     x: r.x,
                     y: Number(toDisplayRor(r.rorCPerMin).toFixed(1)),
@@ -429,7 +463,88 @@ export function SmoothnessDiagnosticsCard({
                 </Stack>
             </Stack>
 
-            {/* Live Pro Metrics Strip */}
+            {/* P0 Safety & Cold-Roaster Warmup Banners */}
+            {isTelemetryStale && (
+                <Alert severity="error" sx={{ mb: 2 }}>
+                    <strong>Telemetry Stale ({telemetryAgeSec?.toFixed(0)}s since last BLE packet):</strong>{" "}
+                    Connection may have stalled or browser tab suspended. Your roaster continues executing
+                    its loaded onboard profile safely with native thermal protections.
+                </Alert>
+            )}
+
+            {profileVerifyStatus && (
+                <Alert
+                    severity={profileVerifyStatus.ok ? "success" : "error"}
+                    sx={{ mb: 2 }}
+                >
+                    <strong>Upload Read-Back Check:</strong> {profileVerifyStatus.message}
+                </Alert>
+            )}
+
+            {bleConnected &&
+                !warmupDismissed &&
+                latest &&
+                latest.roastTimeSeconds < 2 &&
+                latest.tempC < 35 &&
+                warmupProfileName && (
+                    <Alert
+                        severity="info"
+                        sx={{ mb: 2 }}
+                        action={
+                            <Stack direction="row" spacing={1}>
+                                <Button
+                                    size="small"
+                                    variant="contained"
+                                    disabled={bleBusy}
+                                    onClick={() => {
+                                        onSendWarmupProfile();
+                                        setWarmupDismissed(true);
+                                    }}
+                                >
+                                    Send Warmup
+                                </Button>
+                                <Button
+                                    size="small"
+                                    onClick={() => setWarmupDismissed(true)}
+                                >
+                                    Skip
+                                </Button>
+                            </Stack>
+                        }
+                    >
+                        Cold roaster detected ({toDisplayTemp(latest.tempC).toFixed(1)}°
+                        {tempUnit}). Send your <strong>{warmupProfileName}</strong>{" "}
+                        warmup profile, then press the silver button?
+                    </Alert>
+                )}
+
+            {/* Quick Warmup / Cooldown Buttons when configured */}
+            {(warmupProfileName || cooldownProfileName) && bleConnected && (
+                <Stack direction="row" spacing={1} sx={{ mb: 1.5 }} flexWrap="wrap" useFlexGap>
+                    {warmupProfileName && (
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={bleBusy}
+                            onClick={onSendWarmupProfile}
+                        >
+                            Load Warmup: {warmupProfileName}
+                        </Button>
+                    )}
+                    {cooldownProfileName && (
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            disabled={bleBusy}
+                            onClick={onSendCooldownProfile}
+                        >
+                            Load Cooldown: {cooldownProfileName}
+                        </Button>
+                    )}
+                </Stack>
+            )}
+
+            {/* Live Pro Metrics Strip (Measured vs Estimated clearly labeled) */}
             <Stack
                 direction="row"
                 spacing={1}
@@ -439,7 +554,7 @@ export function SmoothnessDiagnosticsCard({
             >
                 <Chip
                     color="primary"
-                    label={`Live RoR: ${currentRor !== null ? `${toDisplayRor(currentRor).toFixed(1)}°${tempUnit}/min` : "—"}`}
+                    label={`Est. Inlet RoR: ${currentRor !== null ? `${toDisplayRor(currentRor).toFixed(1)}°${tempUnit}/min` : "—"}`}
                 />
                 <Chip
                     color={
@@ -452,7 +567,7 @@ export function SmoothnessDiagnosticsCard({
                             ? "filled"
                             : "outlined"
                     }
-                    label={`Upper Probe (temp_above): ${
+                    label={`Measured Upper Probe: ${
                         latest?.tempAboveC && latest.tempAboveC > 0
                             ? `${toDisplayTemp(latest.tempAboveC).toFixed(1)}°${tempUnit}`
                             : "0.0 (inactive)"
@@ -464,7 +579,7 @@ export function SmoothnessDiagnosticsCard({
                     label={`Dev: ${devSeconds !== null ? `${Math.round(devSeconds)}s (${dtrPct?.toFixed(1)}% DTR)` : "Mark 1C"}`}
                 />
                 <Chip
-                    label={`Monotonicity: ${metrics.monotonicityPct.toFixed(0)}%`}
+                    label={`Measured Monotonic: ${metrics.monotonicityPct.toFixed(0)}%`}
                     color={
                         metrics.monotonicityPct >= 90
                             ? "success"
@@ -475,13 +590,13 @@ export function SmoothnessDiagnosticsCard({
                 />
                 <Chip
                     variant="outlined"
-                    label={`Energy: ${metrics.totalEnergyKj.toFixed(1)} kJ`}
+                    label={`Est. Energy: ${metrics.totalEnergyKj.toFixed(1)} kJ`}
                 />
                 {latestVirtualBean && (
                     <Chip
                         variant="outlined"
                         color="secondary"
-                        label={`Est. Bean: ${toDisplayTemp(latestVirtualBean.beanTempC).toFixed(1)}°${tempUnit}`}
+                        label={`Est. Bean Model: ${toDisplayTemp(latestVirtualBean.beanTempC).toFixed(1)}°${tempUnit}`}
                     />
                 )}
                 {repeatability && (
@@ -493,7 +608,7 @@ export function SmoothnessDiagnosticsCard({
                                   ? "warning"
                                   : "error"
                         }
-                        label={`Repeatability: ${repeatability.scorePct.toFixed(0)}% (RMS ${repeatability.rmsDiffC.toFixed(2)}°C)`}
+                        label={`Inlet Match vs Ref: ${repeatability.scorePct.toFixed(0)}% (RMS ${repeatability.rmsDiffC.toFixed(2)}°C)`}
                     />
                 )}
                 {thermalSoak && currentTime < 5 && (

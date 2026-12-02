@@ -23,14 +23,30 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { Line } from "react-chartjs-2";
 import type { IkawaProfile } from "../types/profile";
-import { exportLibraryJson, exportRoastLogCsv, parseLibraryJson } from "./storage";
-import type { BuilderSpec, LibraryProfile, SavedRoastLog } from "./types";
+import {
+    exportLibraryJson,
+    exportRoastLogCsv,
+    formatExactDateTime,
+    parseLibraryJson,
+} from "./storage";
+import type {
+    BuilderSpec,
+    DateFormatStyle,
+    LibraryProfile,
+    SavedRoastLog,
+} from "./types";
 
 interface LibraryPanelProps {
     profiles: LibraryProfile[];
     roastLogs: SavedRoastLog[];
     currentProfile: IkawaProfile | null;
     tempUnit: "C" | "F";
+    dateFormat: DateFormatStyle;
+    onChangeDateFormat: (fmt: DateFormatStyle) => void;
+    warmupProfileId: string;
+    cooldownProfileId: string;
+    onSetWarmupProfileId: (id: string) => void;
+    onSetCooldownProfileId: (id: string) => void;
     onSaveCurrentProfile: (meta: {
         name: string;
         folder: string;
@@ -64,6 +80,12 @@ export function LibraryPanel({
     roastLogs,
     currentProfile,
     tempUnit,
+    dateFormat,
+    onChangeDateFormat,
+    warmupProfileId,
+    cooldownProfileId,
+    onSetWarmupProfileId,
+    onSetCooldownProfileId,
     onSaveCurrentProfile,
     onLoadProfileInEditor,
     onLoadBuilderSpec,
@@ -237,7 +259,22 @@ export function LibraryPanel({
                             origin, and compare roast repeatability side-by-side.
                         </Typography>
                     </Box>
-                    <Stack direction="row" spacing={1} flexWrap="wrap">
+                    <Stack direction="row" spacing={1} flexWrap="wrap" alignItems="center" useFlexGap>
+                        <TextField
+                            select
+                            size="small"
+                            label="Date Style"
+                            value={dateFormat}
+                            onChange={(e) =>
+                                onChangeDateFormat(e.target.value as DateFormatStyle)
+                            }
+                            SelectProps={{ native: true }}
+                            sx={{ minWidth: 135 }}
+                        >
+                            <option value="iso">JP/ISO (YYYY-MM-DD)</option>
+                            <option value="us">US (MM/DD/YYYY)</option>
+                            <option value="uk">UK (DD/MM/YYYY)</option>
+                        </TextField>
                         <Button
                             size="small"
                             variant="contained"
@@ -563,7 +600,7 @@ export function LibraryPanel({
                                                     {item.beanProcess
                                                         ? ` • ${item.beanProcess}`
                                                         : ""}
-                                                    {` • ${item.batchGrams}g • ${formatSec(endSec)} @ ${toDisplayTemp(endTempC).toFixed(1)}°${tempUnit} (${pts.length} pts)`}
+                                                    {` • ${item.batchGrams}g • ${formatSec(endSec)} @ ${toDisplayTemp(endTempC).toFixed(1)}°${tempUnit} (${pts.length} pts) • Updated ${formatExactDateTime(item.updatedAt, dateFormat)}`}
                                                 </Typography>
                                                 {item.notes && (
                                                     <Typography
@@ -594,7 +631,7 @@ export function LibraryPanel({
                                                 )}
                                             </Box>
 
-                                            <Stack direction="row" spacing={0.75}>
+                                            <Stack direction="row" spacing={0.75} flexWrap="wrap" useFlexGap>
                                                 <Button
                                                     size="small"
                                                     variant="contained"
@@ -605,6 +642,56 @@ export function LibraryPanel({
                                                 >
                                                     Open
                                                 </Button>
+                                                <Chip
+                                                    size="small"
+                                                    label={
+                                                        warmupProfileId === item.id
+                                                            ? "Warmup ✓"
+                                                            : "Set Warmup"
+                                                    }
+                                                    color={
+                                                        warmupProfileId === item.id
+                                                            ? "warning"
+                                                            : "default"
+                                                    }
+                                                    variant={
+                                                        warmupProfileId === item.id
+                                                            ? "filled"
+                                                            : "outlined"
+                                                    }
+                                                    onClick={() =>
+                                                        onSetWarmupProfileId(
+                                                            warmupProfileId === item.id
+                                                                ? ""
+                                                                : item.id,
+                                                        )
+                                                    }
+                                                />
+                                                <Chip
+                                                    size="small"
+                                                    label={
+                                                        cooldownProfileId === item.id
+                                                            ? "Cooldown ✓"
+                                                            : "Set Cooldown"
+                                                    }
+                                                    color={
+                                                        cooldownProfileId === item.id
+                                                            ? "info"
+                                                            : "default"
+                                                    }
+                                                    variant={
+                                                        cooldownProfileId === item.id
+                                                            ? "filled"
+                                                            : "outlined"
+                                                    }
+                                                    onClick={() =>
+                                                        onSetCooldownProfileId(
+                                                            cooldownProfileId === item.id
+                                                                ? ""
+                                                                : item.id,
+                                                        )
+                                                    }
+                                                />
                                                 {item.builderSpec && (
                                                     <Button
                                                         size="small"
@@ -737,8 +824,11 @@ export function LibraryPanel({
                                             variant="body2"
                                             color="text.secondary"
                                         >
-                                            {new Date(log.roastedAt).toLocaleString()} •{" "}
-                                            {log.samples.length} samples • Duration{" "}
+                                            {formatExactDateTime(
+                                                log.roastedAt,
+                                                dateFormat,
+                                            )}{" "}
+                                            • {log.samples.length} samples • Duration{" "}
                                             {formatSec(log.metrics.durationSeconds)}
                                         </Typography>
                                         <Stack

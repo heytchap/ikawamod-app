@@ -30,7 +30,11 @@ import FormControl from "@mui/material/FormControl";
 import InputLabel from "@mui/material/InputLabel";
 import MenuItem from "@mui/material/MenuItem";
 import Select from "@mui/material/Select";
-import type { LibraryProfile, ProfileRevision } from "../../ikawamod/types";
+import type {
+    DropPreset,
+    LibraryProfile,
+    ProfileRevision,
+} from "../../ikawamod/types";
 import { ProfileChart } from "../chart/ProfileChart";
 import { TemperaturePointsTable } from "../tables/TemperaturePointsTable";
 import { AirflowPointsTable } from "../tables/AirflowPointsTable";
@@ -89,8 +93,13 @@ interface ProfileEditorProps {
     canOpenInHome: boolean;
     homeExportReason: string;
     activeLibraryItem?: LibraryProfile | null;
+    libraryProfiles?: LibraryProfile[];
+    overlayProfileIds?: string[];
+    onChangeOverlayProfileIds?: (ids: string[]) => void;
     onSaveAsNextRevision?: (note: string) => void;
     onLoadRevision?: (rev: ProfileRevision) => void;
+    onAddDropPreset?: (preset: DropPreset) => void;
+    onDeleteDropPreset?: (presetId: string) => void;
 }
 
 export function ProfileEditor({
@@ -133,12 +142,22 @@ export function ProfileEditor({
     canOpenInHome,
     homeExportReason,
     activeLibraryItem,
+    libraryProfiles = [],
+    overlayProfileIds = [],
+    onChangeOverlayProfileIds,
     onSaveAsNextRevision,
     onLoadRevision,
+    onAddDropPreset,
+    onDeleteDropPreset,
 }: ProfileEditorProps) {
     const [selectedPointIdx, setSelectedPointIdx] = useState<number>(0);
+    const [selectedSegmentIdx, setSelectedSegmentIdx] = useState<number | null>(
+        null,
+    );
     const [revNote, setRevNote] = useState<string>("");
     const [dialInMsg, setDialInMsg] = useState<string | null>(null);
+    const [presetLabel, setPresetLabel] = useState<string>("Light Sweet Spot");
+    const [presetTimeSec, setPresetTimeSec] = useState<number>(340);
     const activePt =
         points.find((p) => p.index === selectedPointIdx) ?? points[0] ?? null;
 
@@ -294,6 +313,77 @@ export function ProfileEditor({
     const nextRevNumber =
         (activeLibraryItem?.revisions?.length ?? 0) + 1;
 
+    // Build segment descriptors (between consecutive temp points)
+    const segments = points.slice(0, -1).map((a, idx) => {
+        const b = points[idx + 1];
+        const startSec = a.x / 10;
+        const endSec = b.x / 10;
+        const durSec = Math.max(1, endSec - startSec);
+        const startTempC = a.y / 10;
+        const endTempC = b.y / 10;
+        const rorCPerMin = ((endTempC - startTempC) / durSec) * 60;
+        return {
+            idx,
+            startPointIndex: a.index,
+            endPointIndex: b.index,
+            startSec,
+            endSec,
+            durSec,
+            startTempC,
+            endTempC,
+            rorCPerMin,
+        };
+    });
+
+    const activeSeg =
+        selectedSegmentIdx !== null ? segments[selectedSegmentIdx] ?? null : null;
+
+    const updateSegmentRor = (segIdx: number, newRorDisplay: number) => {
+        const seg = segments[segIdx];
+        if (!seg) return;
+        const newRorC = tempUnit === "F" ? newRorDisplay / 1.8 : newRorDisplay;
+        const nextEndTempC = seg.startTempC + (newRorC / 60) * seg.durSec;
+        setPointTempDegrees(
+            seg.endPointIndex,
+            String(Math.round(tempToDisplay(nextEndTempC))),
+        );
+    };
+
+    const applyDropPresetTime = (dropSeconds: number) => {
+        if (!profile || points.length < 2) return;
+        const dropX = Math.round(Math.max(10, dropSeconds) * 10);
+        setProfile((prev: any) => {
+            if (!prev) return prev;
+            const pts = [...(prev.curve_points || [])].sort((a, b) => a.x - b.x);
+            let dropY = pts[pts.length - 1].y;
+            for (let i = 1; i < pts.length; i++) {
+                if (pts[i].x >= dropX) {
+                    const a = pts[i - 1];
+                    const b = pts[i];
+                    const frac = b.x > a.x ? (dropX - a.x) / (b.x - a.x) : 1;
+                    dropY = Math.round(a.y + frac * (b.y - a.y));
+                    break;
+                }
+            }
+            const nextCurve = [
+                ...pts.filter((p) => p.x < dropX),
+                { x: dropX, y: dropY },
+            ];
+            const fanPts = [...(prev.annotations || [])].sort((a, b) => a.x - b.x);
+            const lastFanY = fanPts.length > 0 ? fanPts[fanPts.length - 1].y : 200;
+            const nextFan = [
+                ...fanPts.filter((p) => p.x < dropX),
+                { x: dropX, y: lastFanY },
+            ];
+            return {
+                ...prev,
+                curve_points: nextCurve,
+                annotations: nextFan,
+                meta_points: [{ x: dropX + 900, y: prev.meta_points?.[0]?.y ?? 205 }],
+            };
+        });
+    };
+
     return (
         <>
             <div className="controls" style={{ alignItems: "flex-start" }}>
@@ -369,7 +459,7 @@ export function ProfileEditor({
                 sx={{ mb: 1 }}
             />
 
-            {/* Revision History & Save as Rev N+1 */}
+            {/* Revision History, Profile Overlay & Save as Rev N+1 */}
             {onSaveAsNextRevision && (
                 <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
                     <Stack
@@ -378,13 +468,36 @@ export function ProfileEditor({
                         alignItems={{ xs: "stretch", md: "center" }}
                         justifyContent="space-between"
                     >
-                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
                             <HistoryIcon fontSize="small" color="action" />
                             <Typography variant="body2" fontWeight={700}>
                                 {activeLibraryItem
                                     ? `${activeLibraryItem.name} (rev ${activeLibraryItem.revisions?.length || 1})`
                                     : "Unsaved Draft"}
                             </Typography>
+                            {onChangeOverlayProfileIds &&
+                                libraryProfiles.length > 0 && (
+                                    <FormControl size="small" sx={{ minWidth: 185 }}>
+                                        <InputLabel>Overlay Profile</InputLabel>
+                                        <Select
+                                            label="Overlay Profile"
+                                            value={overlayProfileIds[0] || ""}
+                                            onChange={(e) => {
+                                                const v = e.target.value;
+                                                onChangeOverlayProfileIds(
+                                                    v ? [v] : [],
+                                                );
+                                            }}
+                                        >
+                                            <MenuItem value="">None</MenuItem>
+                                            {libraryProfiles.map((lp) => (
+                                                <MenuItem key={lp.id} value={lp.id}>
+                                                    {lp.name}
+                                                </MenuItem>
+                                            ))}
+                                        </Select>
+                                    </FormControl>
+                                )}
                             {activeLibraryItem?.revisions &&
                                 activeLibraryItem.revisions.length > 0 &&
                                 onLoadRevision && (
@@ -595,6 +708,183 @@ export function ProfileEditor({
                                 {dialInMsg}
                             </Alert>
                         )}
+                    </Box>
+                )}
+
+                {/* Clickable Segment Inspector (Start Temp / End Temp / RoR) */}
+                {segments.length > 0 && (
+                    <Box sx={{ mt: 1 }}>
+                        <Stack
+                            direction="row"
+                            spacing={0.5}
+                            alignItems="center"
+                            flexWrap="wrap"
+                            useFlexGap
+                        >
+                            <Typography variant="caption" fontWeight={700} sx={{ mr: 0.5 }}>
+                                Segments:
+                            </Typography>
+                            {segments.map((seg) => {
+                                const rorDisp =
+                                    tempUnit === "F"
+                                        ? seg.rorCPerMin * 1.8
+                                        : seg.rorCPerMin;
+                                return (
+                                    <Chip
+                                        key={seg.idx}
+                                        size="small"
+                                        variant={
+                                            selectedSegmentIdx === seg.idx
+                                                ? "filled"
+                                                : "outlined"
+                                        }
+                                        color={
+                                            selectedSegmentIdx === seg.idx
+                                                ? "secondary"
+                                                : "default"
+                                        }
+                                        label={`S${seg.idx + 1} (${fmtSec(seg.startSec)}–${fmtSec(seg.endSec)} · ${rorDisp >= 0 ? "+" : ""}${rorDisp.toFixed(1)}${tempUnitLabel}/m)`}
+                                        onClick={() =>
+                                            setSelectedSegmentIdx(
+                                                selectedSegmentIdx === seg.idx
+                                                    ? null
+                                                    : seg.idx,
+                                            )
+                                        }
+                                    />
+                                );
+                            })}
+                        </Stack>
+                        {activeSeg && (
+                            <Paper
+                                variant="outlined"
+                                sx={{ p: 1.25, mt: 1, bgcolor: "action.hover" }}
+                            >
+                                <Stack
+                                    direction={{ xs: "column", sm: "row" }}
+                                    spacing={1}
+                                    alignItems="center"
+                                    flexWrap="wrap"
+                                >
+                                    <Typography variant="caption" fontWeight={700}>
+                                        Segment {activeSeg.idx + 1} ({fmtSec(activeSeg.durSec)})
+                                    </Typography>
+                                    <TextField
+                                        size="small"
+                                        type="number"
+                                        label={`Start (${tempUnitLabel})`}
+                                        disabled={activeSeg.startPointIndex === 0}
+                                        value={Math.round(
+                                            tempToDisplay(activeSeg.startTempC),
+                                        )}
+                                        onChange={(e) =>
+                                            setPointTempDegrees(
+                                                activeSeg.startPointIndex,
+                                                e.target.value,
+                                            )
+                                        }
+                                        sx={{ width: 105 }}
+                                    />
+                                    <TextField
+                                        size="small"
+                                        type="number"
+                                        label={`End (${tempUnitLabel})`}
+                                        value={Math.round(
+                                            tempToDisplay(activeSeg.endTempC),
+                                        )}
+                                        onChange={(e) =>
+                                            setPointTempDegrees(
+                                                activeSeg.endPointIndex,
+                                                e.target.value,
+                                            )
+                                        }
+                                        sx={{ width: 105 }}
+                                    />
+                                    <TextField
+                                        size="small"
+                                        type="number"
+                                        label={`RoR (${tempUnitLabel}/min)`}
+                                        value={Number(
+                                            (tempUnit === "F"
+                                                ? activeSeg.rorCPerMin * 1.8
+                                                : activeSeg.rorCPerMin
+                                            ).toFixed(1),
+                                        )}
+                                        onChange={(e) =>
+                                            updateSegmentRor(
+                                                activeSeg.idx,
+                                                Number(e.target.value) || 0,
+                                            )
+                                        }
+                                        sx={{ width: 130 }}
+                                    />
+                                </Stack>
+                            </Paper>
+                        )}
+                    </Box>
+                )}
+
+                {/* Preset Drop Stops inside a Profile (for Omni / Batching) */}
+                {activeLibraryItem && onAddDropPreset && (
+                    <Box sx={{ mt: 1 }}>
+                        <Stack
+                            direction="row"
+                            spacing={0.75}
+                            alignItems="center"
+                            flexWrap="wrap"
+                            useFlexGap
+                        >
+                            <Typography variant="caption" fontWeight={700}>
+                                Drop Presets:
+                            </Typography>
+                            {(activeLibraryItem.dropPresets || []).map((dp) => (
+                                <Chip
+                                    key={dp.id}
+                                    size="small"
+                                    color="success"
+                                    variant="outlined"
+                                    label={`${dp.label} @ ${fmtSec(dp.timeSeconds)}`}
+                                    onClick={() => applyDropPresetTime(dp.timeSeconds)}
+                                    onDelete={
+                                        onDeleteDropPreset
+                                            ? () => onDeleteDropPreset(dp.id)
+                                            : undefined
+                                    }
+                                />
+                            ))}
+                            <TextField
+                                size="small"
+                                placeholder="Preset name"
+                                value={presetLabel}
+                                onChange={(e) => setPresetLabel(e.target.value)}
+                                sx={{ width: 135 }}
+                            />
+                            <TextField
+                                size="small"
+                                type="number"
+                                label="Drop (s)"
+                                value={presetTimeSec}
+                                onChange={(e) =>
+                                    setPresetTimeSec(Number(e.target.value) || 300)
+                                }
+                                sx={{ width: 95 }}
+                            />
+                            <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() =>
+                                    onAddDropPreset({
+                                        id: `dp_${Date.now()}`,
+                                        label: presetLabel.trim() || "Drop",
+                                        mode: "time",
+                                        timeSeconds: presetTimeSec,
+                                        tempC: 220,
+                                    })
+                                }
+                            >
+                                + Preset
+                            </Button>
+                        </Stack>
                     </Box>
                 )}
                 <Box

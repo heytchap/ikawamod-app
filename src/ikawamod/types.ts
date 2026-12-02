@@ -89,6 +89,16 @@ export interface BurnerBuilderSpec {
 
 export type BuilderSpec = RoRBuilderSpec | BurnerBuilderSpec;
 
+export type DateFormatStyle = "us" | "uk" | "iso";
+
+export interface DropPreset {
+    id: string;
+    label: string;
+    mode: "time" | "temp";
+    timeSeconds: number;
+    tempC: number;
+}
+
 export interface ProfileRevision {
     rev: number;
     savedAt: string;
@@ -109,6 +119,7 @@ export interface LibraryProfile {
     updatedAt: string;
     profile: IkawaProfile;
     revisions?: ProfileRevision[];
+    dropPresets?: DropPreset[];
     builderSpec?: BuilderSpec;
 }
 

@@ -1,7 +1,58 @@
-import type { LibraryProfile, SavedRoastLog } from "./types";
+import type { DateFormatStyle, LibraryProfile, SavedRoastLog } from "./types";
 
 const PROFILES_KEY = "ikawamod.library.profiles.v1";
 const LOGS_KEY = "ikawamod.library.roast_logs.v1";
+const DATE_FORMAT_KEY = "ikawamod.prefs.date_format.v1";
+const WARMUP_ID_KEY = "ikawamod.prefs.warmup_profile_id.v1";
+const COOLDOWN_ID_KEY = "ikawamod.prefs.cooldown_profile_id.v1";
+
+export function loadDateFormat(): DateFormatStyle {
+    try {
+        const v = localStorage.getItem(DATE_FORMAT_KEY);
+        if (v === "us" || v === "uk" || v === "iso") return v;
+    } catch {
+        // ignore
+    }
+    return "iso";
+}
+
+export function saveDateFormat(fmt: DateFormatStyle): void {
+    localStorage.setItem(DATE_FORMAT_KEY, fmt);
+}
+
+export function loadWarmupProfileId(): string {
+    return localStorage.getItem(WARMUP_ID_KEY) || "";
+}
+
+export function saveWarmupProfileId(id: string): void {
+    localStorage.setItem(WARMUP_ID_KEY, id);
+}
+
+export function loadCooldownProfileId(): string {
+    return localStorage.getItem(COOLDOWN_ID_KEY) || "";
+}
+
+export function saveCooldownProfileId(id: string): void {
+    localStorage.setItem(COOLDOWN_ID_KEY, id);
+}
+
+export function formatExactDateTime(
+    isoString: string,
+    style: DateFormatStyle,
+): string {
+    const d = new Date(isoString);
+    if (Number.isNaN(d.getTime())) return isoString;
+    const yyyy = d.getFullYear();
+    const mm = String(d.getMonth() + 1).padStart(2, "0");
+    const dd = String(d.getDate()).padStart(2, "0");
+    const hh = String(d.getHours()).padStart(2, "0");
+    const min = String(d.getMinutes()).padStart(2, "0");
+    const sec = String(d.getSeconds()).padStart(2, "0");
+    const time = `${hh}:${min}:${sec}`;
+    if (style === "us") return `${mm}/${dd}/${yyyy} ${time}`;
+    if (style === "uk") return `${dd}/${mm}/${yyyy} ${time}`;
+    return `${yyyy}-${mm}-${dd} ${time}`;
+}
 
 export function loadLibraryProfiles(): LibraryProfile[] {
     try {

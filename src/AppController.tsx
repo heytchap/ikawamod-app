@@ -10,14 +10,22 @@ import { PrecisionBuilderPanel } from "./ikawamod/PrecisionBuilderPanel";
 import { SmoothnessDiagnosticsCard } from "./ikawamod/SmoothnessDiagnosticsCard";
 import { computeSmoothnessMetrics } from "./ikawamod/algorithms";
 import {
+    loadCooldownProfileId,
+    loadDateFormat,
     loadLibraryProfiles,
     loadRoastLogs,
+    loadWarmupProfileId,
+    saveCooldownProfileId,
+    saveDateFormat,
     saveLibraryProfiles,
     saveRoastLogs,
+    saveWarmupProfileId,
 } from "./ikawamod/storage";
 import { STARTER_LIBRARY_PROFILES } from "./ikawamod/starterLibrary";
 import type {
     BuilderSpec,
+    DateFormatStyle,
+    DropPreset,
     LibraryProfile,
     SavedRoastLog,
     TelemetryLogSample,
@@ -430,12 +438,42 @@ export default function App({
     const [activeLibraryProfileId, setActiveLibraryProfileId] = useState<
         string | null
     >(null);
+    const [editorOverlayIds, setEditorOverlayIds] = useState<string[]>([]);
+    const [dateFormat, setDateFormat] = useState<DateFormatStyle>(() =>
+        loadDateFormat(),
+    );
+    const [warmupProfileId, setWarmupProfileId] = useState<string>(() =>
+        loadWarmupProfileId(),
+    );
+    const [cooldownProfileId, setCooldownProfileId] = useState<string>(() =>
+        loadCooldownProfileId(),
+    );
+    const [lastTelemetryAtMs, setLastTelemetryAtMs] = useState<number | null>(
+        null,
+    );
+    const [profileVerifyStatus, setProfileVerifyStatus] = useState<{
+        ok: boolean;
+        message: string;
+        checkedAt: string;
+    } | null>(null);
     const [diagnosticSamples, setDiagnosticSamples] = useState<
         TelemetryLogSample[]
     >([]);
     const [firstCrackSeconds, setFirstCrackSeconds] = useState<number | null>(
         null,
     );
+
+    useEffect(() => {
+        saveDateFormat(dateFormat);
+    }, [dateFormat]);
+
+    useEffect(() => {
+        saveWarmupProfileId(warmupProfileId);
+    }, [warmupProfileId]);
+
+    useEffect(() => {
+        saveCooldownProfileId(cooldownProfileId);
+    }, [cooldownProfileId]);
 
     useEffect(() => {
         saveLibraryProfiles(libraryProfiles);
@@ -1000,6 +1038,25 @@ export default function App({
         },
     );
 
+    const editorOverlayDatasets = editorOverlayIds
+        .map((id) => libraryProfiles.find((lp) => lp.id === id))
+        .filter((lp): lp is LibraryProfile => Boolean(lp))
+        .map((lp) => ({
+            label: `Overlay: ${lp.name}`,
+            data: (lp.profile.curve_points || []).map((p) => ({
+                x: p.x / 10,
+                y: tempToDisplayInt(p.y / 10),
+            })),
+            parsing: true,
+            showLine: true,
+            fill: false,
+            borderColor: "rgba(123, 31, 162, 0.75)",
+            borderDash: [6, 4],
+            borderWidth: 2,
+            pointRadius: 2,
+            tension: tension,
+        }));
+
     const chartData = {
         datasets: [
             {
@@ -1030,6 +1087,7 @@ export default function App({
                 pointRadius: 3,
                 yAxisID: "air",
             },
+            ...editorOverlayDatasets,
             ...markerDatasets,
         ],
     };
@@ -1878,6 +1936,29 @@ export default function App({
                     { schema: activeSchema },
                 );
                 const response = await client.setProfile(mapped);
+                // P0 Safety: immediately read back profile from roaster to verify upload integrity
+                let verifyOk = true;
+                let verifyMsg = `Verified "${targetProfile.profile_name}" (${mapped.tempPoints?.length ?? 0} temp pts, ${mapped.fanPoints?.length ?? 0} fan pts).`;
+                try {
+                    const rb = await client.getProfile();
+                    const rbProf = (rb.respProfileGet as { profile?: DeviceRoastProfileLike } | undefined)?.profile;
+                    const sentT = mapped.tempPoints?.length ?? 0;
+                    const gotT = rbProf?.tempPoints?.length ?? 0;
+                    const sentF = mapped.fanPoints?.length ?? 0;
+                    const gotF = rbProf?.fanPoints?.length ?? 0;
+                    if (!rbProf || gotT !== sentT || gotF !== sentF) {
+                        verifyOk = false;
+                        verifyMsg = `Read-back mismatch! Sent ${sentT}T/${sentF}F pts, roaster reported ${gotT}T/${gotF}F pts.`;
+                    }
+                } catch (err) {
+                    verifyOk = false;
+                    verifyMsg = `Upload sent, but read-back verification failed: ${err instanceof Error ? err.message : String(err)}`;
+                }
+                setProfileVerifyStatus({
+                    ok: verifyOk,
+                    message: verifyMsg,
+                    checkedAt: new Date().toISOString(),
+                });
                 setBleLoadedProfile({
                     ...targetProfile,
                     curve_points: [...(targetProfile.curve_points || [])],
@@ -1947,6 +2028,7 @@ export default function App({
                         throw new Error("Roaster returned no status payload");
                     }
                     setBleTelemetrySample(sample);
+                    setLastTelemetryAtMs(Date.now());
                     setBleTelemetryHistory((prev) => [...prev.slice(-119), sample]);
 
                     const raw = (status.respMachStatusGetAll || {}) as Record<
@@ -2109,6 +2191,12 @@ export default function App({
                     roastLogs={roastLogs}
                     currentProfile={profile as IkawaProfile | null}
                     tempUnit={tempUnit}
+                    dateFormat={dateFormat}
+                    onChangeDateFormat={setDateFormat}
+                    warmupProfileId={warmupProfileId}
+                    cooldownProfileId={cooldownProfileId}
+                    onSetWarmupProfileId={setWarmupProfileId}
+                    onSetCooldownProfileId={setCooldownProfileId}
                     onSaveCurrentProfile={(meta) => {
                         if (!profile) return;
                         const now = new Date().toISOString();
@@ -2254,6 +2342,35 @@ export default function App({
                         tempUnit={tempUnit}
                         bleConnected={bleConnected}
                         bleBusy={bleBusy}
+                        telemetryRunning={bleTelemetryRunning}
+                        lastTelemetryAtMs={lastTelemetryAtMs}
+                        profileVerifyStatus={profileVerifyStatus}
+                        warmupProfileName={
+                            libraryProfiles.find((p) => p.id === warmupProfileId)
+                                ?.name ?? null
+                        }
+                        cooldownProfileName={
+                            libraryProfiles.find((p) => p.id === cooldownProfileId)
+                                ?.name ?? null
+                        }
+                        onSendWarmupProfile={() => {
+                            const wp = libraryProfiles.find(
+                                (p) => p.id === warmupProfileId,
+                            );
+                            if (wp) {
+                                setProfile(wp.profile);
+                                void sendProfileOverBle(wp.profile);
+                            }
+                        }}
+                        onSendCooldownProfile={() => {
+                            const cp = libraryProfiles.find(
+                                (p) => p.id === cooldownProfileId,
+                            );
+                            if (cp) {
+                                setProfile(cp.profile);
+                                void sendProfileOverBle(cp.profile);
+                            }
+                        }}
                         hasActiveProfile={Boolean(bleLoadedProfile || profile)}
                         activeProfileEndSeconds={(() => {
                             const pts = (overlayProfile?.curve_points ||
@@ -2537,6 +2654,40 @@ export default function App({
                                 (p) => p.id === activeLibraryProfileId,
                             ) ?? null
                         }
+                        libraryProfiles={libraryProfiles}
+                        overlayProfileIds={editorOverlayIds}
+                        onChangeOverlayProfileIds={setEditorOverlayIds}
+                        onAddDropPreset={(preset: DropPreset) => {
+                            if (!activeLibraryProfileId) return;
+                            setLibraryProfiles((prev) =>
+                                prev.map((item) =>
+                                    item.id === activeLibraryProfileId
+                                        ? {
+                                              ...item,
+                                              dropPresets: [
+                                                  ...(item.dropPresets || []),
+                                                  preset,
+                                              ],
+                                          }
+                                        : item,
+                                ),
+                            );
+                        }}
+                        onDeleteDropPreset={(presetId: string) => {
+                            if (!activeLibraryProfileId) return;
+                            setLibraryProfiles((prev) =>
+                                prev.map((item) =>
+                                    item.id === activeLibraryProfileId
+                                        ? {
+                                              ...item,
+                                              dropPresets: (
+                                                  item.dropPresets || []
+                                              ).filter((dp) => dp.id !== presetId),
+                                          }
+                                        : item,
+                                ),
+                            );
+                        }}
                         onSaveAsNextRevision={(note) => {
                             if (!profile) return;
                             const now = new Date().toISOString();
