@@ -22,6 +22,15 @@ import AccordionSummary from "@mui/material/AccordionSummary";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import Alert from "@mui/material/Alert";
 import ExpandMoreIcon from "@mui/icons-material/ExpandMore";
+import AutoFixHighIcon from "@mui/icons-material/AutoFixHigh";
+import HistoryIcon from "@mui/icons-material/History";
+import SaveIcon from "@mui/icons-material/Save";
+import Button from "@mui/material/Button";
+import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Select from "@mui/material/Select";
+import type { LibraryProfile, ProfileRevision } from "../../ikawamod/types";
 import { ProfileChart } from "../chart/ProfileChart";
 import { TemperaturePointsTable } from "../tables/TemperaturePointsTable";
 import { AirflowPointsTable } from "../tables/AirflowPointsTable";
@@ -79,6 +88,9 @@ interface ProfileEditorProps {
     canDirectBleSend: boolean;
     canOpenInHome: boolean;
     homeExportReason: string;
+    activeLibraryItem?: LibraryProfile | null;
+    onSaveAsNextRevision?: (note: string) => void;
+    onLoadRevision?: (rev: ProfileRevision) => void;
 }
 
 export function ProfileEditor({
@@ -120,8 +132,13 @@ export function ProfileEditor({
     canDirectBleSend,
     canOpenInHome,
     homeExportReason,
+    activeLibraryItem,
+    onSaveAsNextRevision,
+    onLoadRevision,
 }: ProfileEditorProps) {
     const [selectedPointIdx, setSelectedPointIdx] = useState<number>(0);
+    const [revNote, setRevNote] = useState<string>("");
+    const [dialInMsg, setDialInMsg] = useState<string | null>(null);
     const activePt =
         points.find((p) => p.index === selectedPointIdx) ?? points[0] ?? null;
 
@@ -217,6 +234,66 @@ export function ProfileEditor({
         });
     };
 
+    const shiftTempRange = (
+        minFrac: number,
+        maxFrac: number,
+        deltaC: number,
+    ) => {
+        if (!profile || points.length < 2) return;
+        const deltaRaw = Math.round(deltaC * 10);
+        setProfile((prev: any) => {
+            if (!prev) return prev;
+            const pts = prev.curve_points || [];
+            const endX = pts.length > 0 ? Math.max(1, pts[pts.length - 1].x) : 1;
+            const nextCurve = pts.map((pt: any, idx: number) => {
+                if (idx === 0) return pt;
+                const frac = pt.x / endX;
+                if (frac >= minFrac && frac <= maxFrac) {
+                    return {
+                        ...pt,
+                        y: Math.min(2850, Math.max(300, pt.y + deltaRaw)),
+                    };
+                }
+                return pt;
+            });
+            return { ...prev, curve_points: nextCurve };
+        });
+    };
+
+    const applyDialIn = (
+        id:
+            | "sour"
+            | "baked"
+            | "roasty"
+            | "fc_fast"
+            | "fc_slow",
+    ) => {
+        if (id === "sour") {
+            scalePhase("development", 10);
+            shiftTempRange(0.7, 1.0, 2);
+            setDialInMsg("Applied: +10s Development & +2°C finish for sweeter development.");
+        } else if (id === "baked") {
+            scalePhase("maillard", -10);
+            shiftTempRange(0.45, 0.85, 3);
+            setDialInMsg("Applied: -10s Maillard & +3°C mid-roast push to restore momentum.");
+        } else if (id === "roasty") {
+            scalePhase("development", -10);
+            shiftTempRange(0.7, 1.0, -4);
+            setDialInMsg("Applied: -10s Development & -4°C finish to clean up roastiness.");
+        } else if (id === "fc_fast") {
+            scalePhase("drying", 10);
+            shiftTempRange(0.1, 0.5, -3);
+            setDialInMsg("Applied: +10s Drying & -3°C early ramp to slow approach to 1C.");
+        } else if (id === "fc_slow") {
+            scalePhase("drying", -10);
+            shiftTempRange(0.1, 0.5, 4);
+            setDialInMsg("Applied: -10s Drying & +4°C early ramp to reach 1C earlier.");
+        }
+    };
+
+    const nextRevNumber =
+        (activeLibraryItem?.revisions?.length ?? 0) + 1;
+
     return (
         <>
             <div className="controls" style={{ alignItems: "flex-start" }}>
@@ -291,6 +368,74 @@ export function ProfileEditor({
                 fullWidth
                 sx={{ mb: 1 }}
             />
+
+            {/* Revision History & Save as Rev N+1 */}
+            {onSaveAsNextRevision && (
+                <Paper variant="outlined" sx={{ p: 1.5, mb: 1.5 }}>
+                    <Stack
+                        direction={{ xs: "column", md: "row" }}
+                        spacing={1.25}
+                        alignItems={{ xs: "stretch", md: "center" }}
+                        justifyContent="space-between"
+                    >
+                        <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap">
+                            <HistoryIcon fontSize="small" color="action" />
+                            <Typography variant="body2" fontWeight={700}>
+                                {activeLibraryItem
+                                    ? `${activeLibraryItem.name} (rev ${activeLibraryItem.revisions?.length || 1})`
+                                    : "Unsaved Draft"}
+                            </Typography>
+                            {activeLibraryItem?.revisions &&
+                                activeLibraryItem.revisions.length > 0 &&
+                                onLoadRevision && (
+                                    <FormControl size="small" sx={{ minWidth: 150 }}>
+                                        <InputLabel>Load Revision</InputLabel>
+                                        <Select
+                                            label="Load Revision"
+                                            value=""
+                                            onChange={(e) => {
+                                                const r =
+                                                    activeLibraryItem.revisions?.find(
+                                                        (x) =>
+                                                            x.rev ===
+                                                            Number(e.target.value),
+                                                    );
+                                                if (r) onLoadRevision(r);
+                                            }}
+                                        >
+                                            {activeLibraryItem.revisions.map((r) => (
+                                                <MenuItem key={r.rev} value={r.rev}>
+                                                    rev {r.rev}
+                                                    {r.note ? ` — ${r.note}` : ""}
+                                                </MenuItem>
+                                            ))}
+                                        </Select>
+                                    </FormControl>
+                                )}
+                        </Stack>
+                        <Stack direction="row" spacing={1} alignItems="center">
+                            <TextField
+                                size="small"
+                                placeholder="Revision note (e.g. +10s dev)"
+                                value={revNote}
+                                onChange={(e) => setRevNote(e.target.value)}
+                                sx={{ minWidth: 200 }}
+                            />
+                            <Button
+                                size="small"
+                                variant="contained"
+                                startIcon={<SaveIcon />}
+                                onClick={() => {
+                                    onSaveAsNextRevision(revNote.trim());
+                                    setRevNote("");
+                                }}
+                            >
+                                Save as rev {activeLibraryItem ? nextRevNumber : 1}
+                            </Button>
+                        </Stack>
+                    </Stack>
+                </Paper>
+            )}
 
             <Box
                 sx={{
@@ -397,6 +542,60 @@ export function ProfileEditor({
                             </Paper>
                         ))}
                     </Stack>
+                )}
+
+                {points.length >= 2 && (
+                    <Box sx={{ mt: 1 }}>
+                        <Stack
+                            direction="row"
+                            spacing={0.75}
+                            alignItems="center"
+                            flexWrap="wrap"
+                            useFlexGap
+                        >
+                            <Chip
+                                size="small"
+                                icon={<AutoFixHighIcon fontSize="small" />}
+                                label="Dial In:"
+                                variant="outlined"
+                                color="primary"
+                            />
+                            <Chip
+                                size="small"
+                                label="Sour / Underdev"
+                                onClick={() => applyDialIn("sour")}
+                            />
+                            <Chip
+                                size="small"
+                                label="Baked / Flat"
+                                onClick={() => applyDialIn("baked")}
+                            />
+                            <Chip
+                                size="small"
+                                label="Roasty / Bitter"
+                                onClick={() => applyDialIn("roasty")}
+                            />
+                            <Chip
+                                size="small"
+                                label="1C Too Fast"
+                                onClick={() => applyDialIn("fc_fast")}
+                            />
+                            <Chip
+                                size="small"
+                                label="1C Too Slow"
+                                onClick={() => applyDialIn("fc_slow")}
+                            />
+                        </Stack>
+                        {dialInMsg && (
+                            <Alert
+                                severity="info"
+                                sx={{ mt: 1, py: 0 }}
+                                onClose={() => setDialInMsg(null)}
+                            >
+                                {dialInMsg}
+                            </Alert>
+                        )}
+                    </Box>
                 )}
                 <Box
                     sx={{

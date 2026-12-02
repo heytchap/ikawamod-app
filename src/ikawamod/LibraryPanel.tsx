@@ -532,6 +532,15 @@ export function LibraryPanel({
                                                         label={item.folder}
                                                         variant="outlined"
                                                     />
+                                                    {item.revisions &&
+                                                        item.revisions.length > 1 && (
+                                                            <Chip
+                                                                size="small"
+                                                                color="primary"
+                                                                variant="outlined"
+                                                                label={`rev ${item.revisions.length}`}
+                                                            />
+                                                        )}
                                                     {item.builderSpec && (
                                                         <Chip
                                                             size="small"

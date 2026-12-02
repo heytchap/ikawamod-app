@@ -89,6 +89,13 @@ export interface BurnerBuilderSpec {
 
 export type BuilderSpec = RoRBuilderSpec | BurnerBuilderSpec;
 
+export interface ProfileRevision {
+    rev: number;
+    savedAt: string;
+    note: string;
+    profile: IkawaProfile;
+}
+
 export interface LibraryProfile {
     id: string;
     name: string;
@@ -101,6 +108,7 @@ export interface LibraryProfile {
     createdAt: string;
     updatedAt: string;
     profile: IkawaProfile;
+    revisions?: ProfileRevision[];
     builderSpec?: BuilderSpec;
 }
 

@@ -427,6 +427,9 @@ export default function App({
     );
     const [builderInitialSpec, setBuilderInitialSpec] =
         useState<BuilderSpec | null>(null);
+    const [activeLibraryProfileId, setActiveLibraryProfileId] = useState<
+        string | null
+    >(null);
     const [diagnosticSamples, setDiagnosticSamples] = useState<
         TelemetryLogSample[]
     >([]);
@@ -2128,6 +2131,7 @@ export default function App({
                         setLibraryProfiles((prev) => [entry, ...prev]);
                     }}
                     onLoadProfileInEditor={(item) => {
+                        setActiveLibraryProfileId(item.id);
                         setProfile({
                             ...item.profile,
                             curve_points: [...(item.profile.curve_points || [])],
@@ -2528,6 +2532,107 @@ export default function App({
                         canDirectBleSend={canDirectBleSend}
                         canOpenInHome={canOpenInHome}
                         homeExportReason={homeExportReason}
+                        activeLibraryItem={
+                            libraryProfiles.find(
+                                (p) => p.id === activeLibraryProfileId,
+                            ) ?? null
+                        }
+                        onSaveAsNextRevision={(note) => {
+                            if (!profile) return;
+                            const now = new Date().toISOString();
+                            const snap: IkawaProfile = {
+                                ...(profile as IkawaProfile),
+                                curve_points: [
+                                    ...((profile as IkawaProfile).curve_points ||
+                                        []),
+                                ],
+                                annotations: [
+                                    ...((profile as IkawaProfile).annotations || []),
+                                ],
+                                meta_points: [
+                                    ...((profile as IkawaProfile).meta_points || []),
+                                ],
+                                metadata: {
+                                    ...(((profile as IkawaProfile).metadata ||
+                                        {}) as Record<string, unknown>),
+                                },
+                            };
+                            const existing = libraryProfiles.find(
+                                (p) => p.id === activeLibraryProfileId,
+                            );
+                            if (existing) {
+                                const prevRevs =
+                                    existing.revisions && existing.revisions.length > 0
+                                        ? existing.revisions
+                                        : [
+                                              {
+                                                  rev: 1,
+                                                  savedAt: existing.updatedAt,
+                                                  note: "Initial",
+                                                  profile: existing.profile,
+                                              },
+                                          ];
+                                const nextRev = prevRevs.length + 1;
+                                setLibraryProfiles((prev) =>
+                                    prev.map((item) =>
+                                        item.id === existing.id
+                                            ? {
+                                                  ...item,
+                                                  name:
+                                                      snap.profile_name || item.name,
+                                                  updatedAt: now,
+                                                  profile: snap,
+                                                  revisions: [
+                                                      ...prevRevs,
+                                                      {
+                                                          rev: nextRev,
+                                                          savedAt: now,
+                                                          note,
+                                                          profile: snap,
+                                                      },
+                                                  ],
+                                              }
+                                            : item,
+                                    ),
+                                );
+                            } else {
+                                const newId = `prof_${Date.now()}`;
+                                const entry: LibraryProfile = {
+                                    id: newId,
+                                    name: snap.profile_name || "Untitled Profile",
+                                    folder: "Custom",
+                                    tags: ["custom"],
+                                    beanOrigin: snap.metadata?.origin || "",
+                                    beanProcess: "",
+                                    batchGrams: 50,
+                                    notes: note,
+                                    createdAt: now,
+                                    updatedAt: now,
+                                    profile: snap,
+                                    revisions: [
+                                        {
+                                            rev: 1,
+                                            savedAt: now,
+                                            note: note || "Initial",
+                                            profile: snap,
+                                        },
+                                    ],
+                                };
+                                setLibraryProfiles((prev) => [entry, ...prev]);
+                                setActiveLibraryProfileId(newId);
+                            }
+                            setProfileDirty(false);
+                        }}
+                        onLoadRevision={(rev) => {
+                            setProfile({
+                                ...rev.profile,
+                                curve_points: [...(rev.profile.curve_points || [])],
+                                annotations: [...(rev.profile.annotations || [])],
+                                meta_points: [...(rev.profile.meta_points || [])],
+                                metadata: { ...(rev.profile.metadata || {}) },
+                            });
+                            setProfileDirty(false);
+                        }}
                     />
             )}
             </Container>
