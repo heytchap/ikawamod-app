@@ -1,11 +1,14 @@
 import { useState } from "react";
+import AddIcon from "@mui/icons-material/Add";
 import ArrowBackIcon from "@mui/icons-material/ArrowBack";
 import ArrowDownwardIcon from "@mui/icons-material/ArrowDownward";
 import ArrowForwardIcon from "@mui/icons-material/ArrowForward";
 import ArrowUpwardIcon from "@mui/icons-material/ArrowUpward";
+import RemoveIcon from "@mui/icons-material/Remove";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import IconButton from "@mui/material/IconButton";
+import Paper from "@mui/material/Paper";
 import Stack from "@mui/material/Stack";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
@@ -134,6 +137,86 @@ export function ProfileEditor({
         setPointTempDegrees(activePt.index, String(curDeg + deltaDeg));
     };
 
+    // Phase-duration scaler (Drying / Maillard / Development)
+    const totalSec =
+        points.length > 0 ? Math.max(1, points[points.length - 1].x / 10) : 0;
+    const [dryRatio, setDryRatio] = useState<number>(0.4);
+    const [mailRatio, setMailRatio] = useState<number>(0.39);
+    const dryEndSec = totalSec * dryRatio;
+    const mailEndSec = totalSec * Math.min(0.95, dryRatio + mailRatio);
+    const devSec = Math.max(0, totalSec - mailEndSec);
+
+    const fmtSec = (sec: number) => {
+        const m = Math.floor(sec / 60);
+        const s = Math.round(sec % 60);
+        return `${m}:${String(s).padStart(2, "0")}`;
+    };
+
+    const scalePhase = (
+        phase: "drying" | "maillard" | "development",
+        deltaSec: number,
+    ) => {
+        if (!profile || points.length < 2) return;
+        const t0 = 0;
+        const t1 = dryEndSec;
+        const t2 = mailEndSec;
+        const t3 = totalSec;
+
+        const [pStart, pEnd] =
+            phase === "drying"
+                ? [t0, t1]
+                : phase === "maillard"
+                  ? [t1, t2]
+                  : [t2, t3];
+        const oldDur = Math.max(5, pEnd - pStart);
+        const newDur = Math.max(10, oldDur + deltaSec);
+        const actualDelta = newDur - oldDur;
+        if (Math.abs(actualDelta) < 0.5) return;
+        if (totalSec + actualDelta > maxRoastSeconds) return;
+
+        const mapTime = (tSec: number) => {
+            if (tSec <= pStart) return tSec;
+            if (tSec <= pEnd) {
+                return pStart + ((tSec - pStart) / oldDur) * newDur;
+            }
+            return tSec + actualDelta;
+        };
+
+        const nextTotal = totalSec + actualDelta;
+        const nextDryEnd =
+            phase === "drying" ? t1 + actualDelta : t1;
+        const nextMailEnd =
+            phase === "development" ? t2 : t2 + actualDelta;
+        setDryRatio(Math.min(0.8, Math.max(0.1, nextDryEnd / nextTotal)));
+        setMailRatio(
+            Math.min(
+                0.8,
+                Math.max(0.1, (nextMailEnd - nextDryEnd) / nextTotal),
+            ),
+        );
+
+        setProfile((prev: any) => {
+            if (!prev) return prev;
+            const mapArr = (arr: any[]) =>
+                (arr || []).map((pt: any, idx: number) => ({
+                    ...pt,
+                    x: idx === 0 ? 0 : Math.round(mapTime(pt.x / 10) * 10),
+                }));
+            const nextCurve = mapArr(prev.curve_points);
+            const nextAir = mapArr(prev.annotations);
+            const nextMeta = (prev.meta_points || []).map((pt: any) => ({
+                ...pt,
+                x: Math.round((pt.x / 10 + actualDelta) * 10),
+            }));
+            return {
+                ...prev,
+                curve_points: nextCurve,
+                annotations: nextAir,
+                meta_points: nextMeta,
+            };
+        });
+    };
+
     return (
         <>
             <div className="controls" style={{ alignItems: "flex-start" }}>
@@ -231,6 +314,90 @@ export function ProfileEditor({
                     handleAirPointerMove={handleAirPointerMove}
                     handlePointerUp={handlePointerUp}
                 />
+
+                {points.length >= 2 && (
+                    <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        spacing={1}
+                        sx={{ mt: 1 }}
+                    >
+                        {(
+                            [
+                                {
+                                    key: "drying" as const,
+                                    label: "Drying",
+                                    dur: dryEndSec,
+                                    pct: (dryEndSec / totalSec) * 100,
+                                },
+                                {
+                                    key: "maillard" as const,
+                                    label: "Maillard",
+                                    dur: mailEndSec - dryEndSec,
+                                    pct:
+                                        ((mailEndSec - dryEndSec) / totalSec) *
+                                        100,
+                                },
+                                {
+                                    key: "development" as const,
+                                    label: "Development",
+                                    dur: devSec,
+                                    pct: (devSec / totalSec) * 100,
+                                },
+                            ] as const
+                        ).map((ph) => (
+                            <Paper
+                                key={ph.key}
+                                variant="outlined"
+                                sx={{
+                                    px: 1.5,
+                                    py: 0.75,
+                                    flex: 1,
+                                    display: "flex",
+                                    alignItems: "center",
+                                    justifyContent: "space-between",
+                                }}
+                            >
+                                <Box>
+                                    <Typography
+                                        variant="caption"
+                                        fontWeight={700}
+                                        display="block"
+                                    >
+                                        {ph.label}
+                                    </Typography>
+                                    <Typography
+                                        variant="caption"
+                                        color="text.secondary"
+                                    >
+                                        {fmtSec(ph.dur)} · {Math.round(ph.pct)}%
+                                    </Typography>
+                                </Box>
+                                <Stack direction="row" spacing={0.25}>
+                                    <Tooltip title={`Shorten ${ph.label} by 5s`}>
+                                        <IconButton
+                                            size="small"
+                                            onClick={() =>
+                                                scalePhase(ph.key, -5)
+                                            }
+                                        >
+                                            <RemoveIcon fontSize="small" />
+                                        </IconButton>
+                                    </Tooltip>
+                                    <Tooltip title={`Extend ${ph.label} by 5s`}>
+                                        <IconButton
+                                            size="small"
+                                            onClick={() =>
+                                                scalePhase(ph.key, 5)
+                                            }
+                                        >
+                                            <AddIcon fontSize="small" />
+                                        </IconButton>
+                                    </Tooltip>
+                                </Stack>
+                            </Paper>
+                        ))}
+                    </Stack>
+                )}
                 <Box
                     sx={{
                         display: "flex",

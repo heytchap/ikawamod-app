@@ -15,6 +15,7 @@ import {
     saveLibraryProfiles,
     saveRoastLogs,
 } from "./ikawamod/storage";
+import { STARTER_LIBRARY_PROFILES } from "./ikawamod/starterLibrary";
 import type {
     BuilderSpec,
     LibraryProfile,
@@ -417,9 +418,10 @@ export default function App({
     const [activeTab, setActiveTab] = useState<
         "library" | "builder" | "editor" | "roaster"
     >("builder");
-    const [libraryProfiles, setLibraryProfiles] = useState<LibraryProfile[]>(() =>
-        loadLibraryProfiles(),
-    );
+    const [libraryProfiles, setLibraryProfiles] = useState<LibraryProfile[]>(() => {
+        const saved = loadLibraryProfiles();
+        return saved.length > 0 ? saved : STARTER_LIBRARY_PROFILES;
+    });
     const [roastLogs, setRoastLogs] = useState<SavedRoastLog[]>(() =>
         loadRoastLogs(),
     );
@@ -2170,6 +2172,17 @@ export default function App({
                     onDeleteLog={(id) =>
                         setRoastLogs((prev) => prev.filter((l) => l.id !== id))
                     }
+                    onLoadStarterLibrary={() => {
+                        setLibraryProfiles((prev) => {
+                            const existingIds = new Set(prev.map((p) => p.id));
+                            return [
+                                ...prev,
+                                ...STARTER_LIBRARY_PROFILES.filter(
+                                    (p) => !existingIds.has(p.id),
+                                ),
+                            ];
+                        });
+                    }}
                     onImportLibrary={({ profiles: impP, logs: impL }) => {
                         setLibraryProfiles((prev) => {
                             const existingIds = new Set(prev.map((p) => p.id));

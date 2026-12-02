@@ -46,6 +46,7 @@ interface LibraryPanelProps {
     onDeleteProfile: (id: string) => void;
     onUpdateLog: (id: string, patch: Partial<SavedRoastLog>) => void;
     onDeleteLog: (id: string) => void;
+    onLoadStarterLibrary: () => void;
     onImportLibrary: (data: {
         profiles: LibraryProfile[];
         logs: SavedRoastLog[];
@@ -70,6 +71,7 @@ export function LibraryPanel({
     onDeleteProfile,
     onUpdateLog,
     onDeleteLog,
+    onLoadStarterLibrary,
     onImportLibrary,
 }: LibraryPanelProps) {
     const [subTab, setSubTab] = useState<"profiles" | "logs">("profiles");
@@ -247,6 +249,18 @@ export function LibraryPanel({
                             }}
                         >
                             Save Active Profile
+                        </Button>
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            onClick={() => {
+                                onLoadStarterLibrary();
+                                setImportMsg(
+                                    "Loaded all 71 official IKAWA starter profiles into your Library.",
+                                );
+                            }}
+                        >
+                            Load 71 Starters
                         </Button>
                         <Button
                             size="small"
