@@ -1,0 +1,116 @@
+import type { IkawaProfile, Point } from "../types/profile";
+
+export interface TelemetryLogSample {
+    roastTimeSeconds: number;
+    tempC: number;
+    setpointC: number;
+    heaterPct: number | null;
+    fanRaw: number;
+    fanRpmMeasured: number | null;
+    fanRpmSetpoint: number | null;
+    p: number | null;
+    i: number | null;
+    d: number | null;
+    j: number | null;
+    boardTempC: number | null;
+    state: number;
+}
+
+export interface SmoothnessMetrics {
+    rmsTrackingErrorC: number;
+    maxAbsErrorC: number;
+    monotonicityPct: number;
+    heaterStdDev: number;
+    fanRpmRmsError: number | null;
+    durationSeconds: number;
+}
+
+export type DropTriggerMode = "none" | "total_time" | "after_1c" | "target_temp";
+
+export interface DropTrigger {
+    mode: DropTriggerMode;
+    /** Seconds from roast start (for total_time) */
+    totalTimeSeconds: number;
+    /** Estimated or marked 1C time in seconds (for after_1c) */
+    firstCrackSeconds: number;
+    /** Seconds after 1C to drop (for after_1c) */
+    afterFirstCrackSeconds: number;
+    /** Target inlet temp in Celsius (for target_temp) */
+    targetTempC: number;
+}
+
+export interface RoRSegment {
+    id: string;
+    label: string;
+    /** Target Rate of Rise in °C/min (positive = heating, 0 = hold, negative = cooling) */
+    rorCPerMin: number;
+    /** Duration of this segment in seconds */
+    durationSeconds: number;
+    /** Fan airflow percentage (0-100) at end of this segment */
+    fanPercent: number;
+}
+
+export interface RoRBuilderSpec {
+    kind: "ror";
+    name: string;
+    startTempC: number;
+    startFanPercent: number;
+    cooldownSeconds: number;
+    segments: RoRSegment[];
+    dropTrigger: DropTrigger;
+}
+
+export interface BurnerStep {
+    id: string;
+    label: string;
+    /** Virtual burner heat input power (0-100%) */
+    heatPowerPct: number;
+    /** Fan airflow percentage (35-100%) */
+    fanPercent: number;
+    /** Duration of this step in seconds */
+    durationSeconds: number;
+}
+
+export interface BurnerBuilderSpec {
+    kind: "burner";
+    name: string;
+    ambientTempC: number;
+    chargeTempC: number;
+    /** Thermal time constant in seconds (how quickly air/chamber settles to new burner step) */
+    thermalTauSeconds: number;
+    cooldownSeconds: number;
+    steps: BurnerStep[];
+    dropTrigger: DropTrigger;
+}
+
+export type BuilderSpec = RoRBuilderSpec | BurnerBuilderSpec;
+
+export interface LibraryProfile {
+    id: string;
+    name: string;
+    folder: string;
+    tags: string[];
+    beanOrigin: string;
+    beanProcess: string;
+    batchGrams: number;
+    notes: string;
+    createdAt: string;
+    updatedAt: string;
+    profile: IkawaProfile;
+    builderSpec?: BuilderSpec;
+}
+
+export interface SavedRoastLog {
+    id: string;
+    profileId?: string;
+    profileName: string;
+    roastedAt: string;
+    beanOrigin: string;
+    batchGrams: number;
+    notes: string;
+    firstCrackSeconds: number | null;
+    dropSeconds: number | null;
+    samples: TelemetryLogSample[];
+    metrics: SmoothnessMetrics;
+    recipeCurvePoints: Point[];
+}

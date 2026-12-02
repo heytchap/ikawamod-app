@@ -1,0 +1,553 @@
+import { useMemo, useState } from "react";
+import AddAlarmIcon from "@mui/icons-material/AddAlarm";
+import BookmarkAddIcon from "@mui/icons-material/BookmarkAdd";
+import DeleteSweepIcon from "@mui/icons-material/DeleteSweep";
+import FlagIcon from "@mui/icons-material/Flag";
+import StopCircleIcon from "@mui/icons-material/StopCircle";
+import TrackChangesIcon from "@mui/icons-material/TrackChanges";
+import Alert from "@mui/material/Alert";
+import Box from "@mui/material/Box";
+import Button from "@mui/material/Button";
+import Chip from "@mui/material/Chip";
+import Divider from "@mui/material/Divider";
+import FormControl from "@mui/material/FormControl";
+import InputLabel from "@mui/material/InputLabel";
+import MenuItem from "@mui/material/MenuItem";
+import Paper from "@mui/material/Paper";
+import Select from "@mui/material/Select";
+import Stack from "@mui/material/Stack";
+import TextField from "@mui/material/TextField";
+import Typography from "@mui/material/Typography";
+import { Line } from "react-chartjs-2";
+import { computeSmoothnessMetrics } from "./algorithms";
+import type { SavedRoastLog, TelemetryLogSample } from "./types";
+
+interface SmoothnessDiagnosticsCardProps {
+    samples: TelemetryLogSample[];
+    tempUnit: "C" | "F";
+    bleConnected: boolean;
+    bleBusy: boolean;
+    hasActiveProfile: boolean;
+    savedLogs: SavedRoastLog[];
+    firstCrackSeconds: number | null;
+    onMarkFirstCrack: () => void;
+    onApplyTargetDropTime: (dropSeconds: number) => void;
+    onExtendRoast: (addSeconds: number) => void;
+    onDropNow: () => void;
+    onSaveRoastLog: () => void;
+    onClearSamples: () => void;
+}
+
+function formatSec(sec: number): string {
+    const m = Math.floor(sec / 60);
+    const s = Math.round(sec % 60);
+    return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+/** Compute rolling RoR (°C/min) over a lookback window (default 15s) */
+function computeRollingRorSeries(
+    samples: TelemetryLogSample[],
+    windowSeconds = 15,
+): { x: number; rorCPerMin: number }[] {
+    const out: { x: number; rorCPerMin: number }[] = [];
+    for (let i = 1; i < samples.length; i++) {
+        const cur = samples[i];
+        let j = i - 1;
+        while (j > 0 && cur.roastTimeSeconds - samples[j].roastTimeSeconds < windowSeconds) {
+            j--;
+        }
+        const prev = samples[j];
+        const dt = cur.roastTimeSeconds - prev.roastTimeSeconds;
+        if (dt >= 3) {
+            const ror = ((cur.tempC - prev.tempC) / dt) * 60;
+            out.push({ x: cur.roastTimeSeconds, rorCPerMin: ror });
+        }
+    }
+    return out;
+}
+
+export function SmoothnessDiagnosticsCard({
+    samples,
+    tempUnit,
+    bleConnected,
+    bleBusy,
+    hasActiveProfile,
+    savedLogs,
+    firstCrackSeconds,
+    onMarkFirstCrack,
+    onApplyTargetDropTime,
+    onExtendRoast,
+    onDropNow,
+    onSaveRoastLog,
+    onClearSamples,
+}: SmoothnessDiagnosticsCardProps) {
+    const [referenceLogId, setReferenceLogId] = useState<string>("");
+    const [targetDevMode, setTargetDevMode] = useState<"seconds" | "dtr">("seconds");
+    const [targetDevSeconds, setTargetDevSeconds] = useState<number>(43);
+    const [targetDtrPct, setTargetDtrPct] = useState<number>(18);
+    const [liveActionMsg, setLiveActionMsg] = useState<string | null>(null);
+
+    const metrics = useMemo(() => computeSmoothnessMetrics(samples), [samples]);
+    const latest = samples.length > 0 ? samples[samples.length - 1] : null;
+    const referenceLog = useMemo(
+        () => savedLogs.find((l) => l.id === referenceLogId) ?? null,
+        [savedLogs, referenceLogId],
+    );
+
+    const toDisplayTemp = (c: number) =>
+        tempUnit === "F" ? (c * 9) / 5 + 32 : c;
+    const toDisplayRor = (cPerMin: number) =>
+        tempUnit === "F" ? cPerMin * 1.8 : cPerMin;
+
+    const rorSeries = useMemo(() => computeRollingRorSeries(samples, 15), [samples]);
+    const currentRor =
+        rorSeries.length > 0
+            ? rorSeries[rorSeries.length - 1].rorCPerMin
+            : null;
+
+    const currentTime = latest?.roastTimeSeconds ?? 0;
+    const devSeconds =
+        firstCrackSeconds !== null && currentTime >= firstCrackSeconds
+            ? currentTime - firstCrackSeconds
+            : null;
+    const dtrPct =
+        devSeconds !== null && currentTime > 0
+            ? (devSeconds / currentTime) * 100
+            : null;
+
+    const computedTargetDropSec = useMemo(() => {
+        if (firstCrackSeconds === null || firstCrackSeconds <= 0) return null;
+        if (targetDevMode === "seconds") {
+            return Math.round(firstCrackSeconds + Math.max(5, targetDevSeconds));
+        }
+        // DTR = (T_drop - T_1c) / T_drop  =>  T_drop = T_1c / (1 - DTR)
+        const frac = Math.min(0.45, Math.max(0.05, targetDtrPct / 100));
+        return Math.round(firstCrackSeconds / (1 - frac));
+    }, [firstCrackSeconds, targetDevMode, targetDevSeconds, targetDtrPct]);
+
+    const rorAndRefChartData = useMemo(() => {
+        const datasets: any[] = [
+            {
+                label: `Live Inlet Temp (°${tempUnit})`,
+                data: samples.map((s) => ({
+                    x: s.roastTimeSeconds,
+                    y: toDisplayTemp(s.tempC),
+                })),
+                borderColor: "#d84315",
+                borderWidth: 2,
+                pointRadius: 0,
+                yAxisID: "temp",
+            },
+            {
+                label: `Live RoR (°${tempUnit}/min)`,
+                data: rorSeries.map((r) => ({
+                    x: r.x,
+                    y: Number(toDisplayRor(r.rorCPerMin).toFixed(1)),
+                })),
+                borderColor: "#2e7d32",
+                borderWidth: 1.8,
+                pointRadius: 0,
+                yAxisID: "ror",
+            },
+        ];
+
+        if (referenceLog) {
+            datasets.push({
+                label: `Reference: ${referenceLog.profileName} (°${tempUnit})`,
+                data: referenceLog.samples.map((s) => ({
+                    x: s.roastTimeSeconds,
+                    y: toDisplayTemp(s.tempC),
+                })),
+                borderColor: "rgba(96, 125, 139, 0.7)",
+                borderDash: [6, 4],
+                borderWidth: 1.8,
+                pointRadius: 0,
+                yAxisID: "temp",
+            });
+        }
+
+        return { datasets };
+    }, [samples, rorSeries, referenceLog, tempUnit]);
+
+    const pidChartData = useMemo(() => {
+        return {
+            datasets: [
+                {
+                    label: "Heater Output (%)",
+                    data: samples
+                        .filter((s) => s.heaterPct !== null)
+                        .map((s) => ({
+                            x: s.roastTimeSeconds,
+                            y: s.heaterPct as number,
+                        })),
+                    borderColor: "#ef6c00",
+                    borderWidth: 2,
+                    pointRadius: 0,
+                    yAxisID: "pct",
+                },
+                {
+                    label: "Tracking Error (Temp - Setpoint °C)",
+                    data: samples.map((s) => ({
+                        x: s.roastTimeSeconds,
+                        y: Number((s.tempC - s.setpointC).toFixed(2)),
+                    })),
+                    borderColor: "#c62828",
+                    borderWidth: 1.8,
+                    pointRadius: 0,
+                    yAxisID: "err",
+                },
+            ],
+        };
+    }, [samples]);
+
+    const liveControlsDisabled = !bleConnected || bleBusy || !hasActiveProfile;
+
+    return (
+        <Paper variant="outlined" sx={{ p: 2.5, mt: 2.5 }}>
+            <Stack
+                direction={{ xs: "column", md: "row" }}
+                justifyContent="space-between"
+                alignItems={{ xs: "flex-start", md: "center" }}
+                spacing={1.5}
+                sx={{ mb: 2 }}
+            >
+                <Box>
+                    <Typography variant="h6" fontWeight={700}>
+                        Pro Roast Analytics, Live Control & PID-J Diagnostics
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary">
+                        Live RoR, DTR %, Reference Roast overlay, mid-roast Target
+                        Development / Extend / Drop Now, and PID-J smoothness metrics.
+                    </Typography>
+                </Box>
+                <Stack direction="row" spacing={1} flexWrap="wrap" useFlexGap>
+                    <Button
+                        size="small"
+                        variant="contained"
+                        color="secondary"
+                        startIcon={<FlagIcon />}
+                        disabled={!latest}
+                        onClick={onMarkFirstCrack}
+                    >
+                        {firstCrackSeconds !== null
+                            ? `1C @ ${formatSec(firstCrackSeconds)}`
+                            : "Mark 1C"}
+                    </Button>
+                    <Button
+                        size="small"
+                        variant="contained"
+                        startIcon={<BookmarkAddIcon />}
+                        disabled={samples.length < 2}
+                        onClick={onSaveRoastLog}
+                    >
+                        Save Roast Log ({samples.length})
+                    </Button>
+                    <Button
+                        size="small"
+                        color="inherit"
+                        startIcon={<DeleteSweepIcon />}
+                        disabled={samples.length === 0}
+                        onClick={onClearSamples}
+                    >
+                        Clear
+                    </Button>
+                </Stack>
+            </Stack>
+
+            {/* Live Pro Metrics Strip */}
+            <Stack
+                direction="row"
+                spacing={1}
+                flexWrap="wrap"
+                useFlexGap
+                sx={{ mb: 2 }}
+            >
+                <Chip
+                    color="primary"
+                    label={`Live RoR: ${currentRor !== null ? `${toDisplayRor(currentRor).toFixed(1)}°${tempUnit}/min` : "—"}`}
+                />
+                <Chip
+                    color={dtrPct !== null ? "secondary" : "default"}
+                    variant={dtrPct !== null ? "filled" : "outlined"}
+                    label={`Dev: ${devSeconds !== null ? `${Math.round(devSeconds)}s (${dtrPct?.toFixed(1)}% DTR)` : "Mark 1C"}`}
+                />
+                <Chip
+                    label={`Monotonicity: ${metrics.monotonicityPct.toFixed(0)}%`}
+                    color={
+                        metrics.monotonicityPct >= 90
+                            ? "success"
+                            : metrics.monotonicityPct >= 75
+                              ? "warning"
+                              : "error"
+                    }
+                />
+                <Chip
+                    variant="outlined"
+                    label={`RMS Err: ${metrics.rmsTrackingErrorC.toFixed(2)}°C`}
+                />
+                <Chip
+                    variant="outlined"
+                    label={`Heater σ: ${metrics.heaterStdDev.toFixed(1)}%`}
+                />
+                {metrics.fanRpmRmsError !== null && (
+                    <Chip
+                        variant="outlined"
+                        label={`Fan RPM Err: ${Math.round(metrics.fanRpmRmsError)}`}
+                    />
+                )}
+                {latest && (
+                    <Chip
+                        size="small"
+                        variant="outlined"
+                        label={`PID-J: P=${latest.p ?? "-"} I=${latest.i ?? "-"} D=${latest.d ?? "-"} J=${latest.j ?? "-"}`}
+                    />
+                )}
+            </Stack>
+
+            {/* Pro Mid-Roast Live Controls + Reference Overlay Selector */}
+            <Box
+                sx={{
+                    p: 1.5,
+                    mb: 2,
+                    borderRadius: 1.5,
+                    bgcolor: "action.hover",
+                }}
+            >
+                <Stack
+                    direction={{ xs: "column", lg: "row" }}
+                    spacing={1.5}
+                    alignItems={{ xs: "stretch", lg: "center" }}
+                    justifyContent="space-between"
+                >
+                    <Stack
+                        direction="row"
+                        spacing={1}
+                        alignItems="center"
+                        flexWrap="wrap"
+                        useFlexGap
+                    >
+                        <FormControl size="small" sx={{ minWidth: 145 }}>
+                            <InputLabel>Target Dev</InputLabel>
+                            <Select
+                                label="Target Dev"
+                                value={targetDevMode}
+                                onChange={(e) =>
+                                    setTargetDevMode(
+                                        e.target.value as "seconds" | "dtr",
+                                    )
+                                }
+                            >
+                                <MenuItem value="seconds">Sec After 1C</MenuItem>
+                                <MenuItem value="dtr">Target DTR %</MenuItem>
+                            </Select>
+                        </FormControl>
+
+                        {targetDevMode === "seconds" ? (
+                            <TextField
+                                size="small"
+                                type="number"
+                                label="+Sec after 1C"
+                                value={targetDevSeconds}
+                                onChange={(e) =>
+                                    setTargetDevSeconds(
+                                        Number(e.target.value) || 30,
+                                    )
+                                }
+                                sx={{ width: 120 }}
+                            />
+                        ) : (
+                            <TextField
+                                size="small"
+                                type="number"
+                                label="Target DTR %"
+                                value={targetDtrPct}
+                                onChange={(e) =>
+                                    setTargetDtrPct(Number(e.target.value) || 18)
+                                }
+                                sx={{ width: 120 }}
+                            />
+                        )}
+
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<TrackChangesIcon />}
+                            disabled={
+                                liveControlsDisabled ||
+                                computedTargetDropSec === null
+                            }
+                            onClick={() => {
+                                if (computedTargetDropSec === null) return;
+                                onApplyTargetDropTime(computedTargetDropSec);
+                                setLiveActionMsg(
+                                    `Sent live drop target: ${formatSec(computedTargetDropSec)}`,
+                                );
+                            }}
+                        >
+                            {computedTargetDropSec !== null
+                                ? `Set Drop @ ${formatSec(computedTargetDropSec)}`
+                                : "Set Drop (Mark 1C First)"}
+                        </Button>
+                    </Stack>
+
+                    <Stack
+                        direction="row"
+                        spacing={1}
+                        alignItems="center"
+                        flexWrap="wrap"
+                        useFlexGap
+                    >
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<AddAlarmIcon />}
+                            disabled={liveControlsDisabled}
+                            onClick={() => {
+                                onExtendRoast(15);
+                                setLiveActionMsg("Extended active profile by +15s.");
+                            }}
+                        >
+                            +15s
+                        </Button>
+                        <Button
+                            size="small"
+                            variant="outlined"
+                            startIcon={<AddAlarmIcon />}
+                            disabled={liveControlsDisabled}
+                            onClick={() => {
+                                onExtendRoast(30);
+                                setLiveActionMsg("Extended active profile by +30s.");
+                            }}
+                        >
+                            +30s
+                        </Button>
+                        <Button
+                            size="small"
+                            variant="contained"
+                            color="error"
+                            startIcon={<StopCircleIcon />}
+                            disabled={liveControlsDisabled || !latest}
+                            onClick={() => {
+                                onDropNow();
+                                setLiveActionMsg(
+                                    "Sent immediate Drop Now (cooldown transition).",
+                                );
+                            }}
+                        >
+                            Drop Now
+                        </Button>
+
+                        <FormControl size="small" sx={{ minWidth: 190 }}>
+                            <InputLabel>Reference Overlay</InputLabel>
+                            <Select
+                                label="Reference Overlay"
+                                value={referenceLogId}
+                                onChange={(e) =>
+                                    setReferenceLogId(e.target.value)
+                                }
+                            >
+                                <MenuItem value="">None</MenuItem>
+                                {savedLogs.map((log) => (
+                                    <MenuItem key={log.id} value={log.id}>
+                                        {log.profileName} (
+                                        {log.roastedAt.slice(5, 16).replace("T", " ")}
+                                        )
+                                    </MenuItem>
+                                ))}
+                            </Select>
+                        </FormControl>
+                    </Stack>
+                </Stack>
+            </Box>
+
+            {liveActionMsg && (
+                <Alert
+                    severity="info"
+                    sx={{ mb: 2 }}
+                    onClose={() => setLiveActionMsg(null)}
+                >
+                    {liveActionMsg}
+                </Alert>
+            )}
+
+            {samples.length > 1 ? (
+                <Stack spacing={2}>
+                    <Box sx={{ height: 240 }}>
+                        <Line
+                            data={rorAndRefChartData}
+                            options={{
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                scales: {
+                                    x: {
+                                        type: "linear",
+                                        title: {
+                                            display: true,
+                                            text: "Roast Time (s)",
+                                        },
+                                    },
+                                    temp: {
+                                        position: "left",
+                                        title: {
+                                            display: true,
+                                            text: `Inlet Temp (°${tempUnit})`,
+                                        },
+                                    },
+                                    ror: {
+                                        position: "right",
+                                        grid: { drawOnChartArea: false },
+                                        title: {
+                                            display: true,
+                                            text: `RoR (°${tempUnit}/min)`,
+                                        },
+                                    },
+                                },
+                            }}
+                        />
+                    </Box>
+                    <Divider />
+                    <Box sx={{ height: 200 }}>
+                        <Line
+                            data={pidChartData}
+                            options={{
+                                responsive: true,
+                                maintainAspectRatio: false,
+                                scales: {
+                                    x: {
+                                        type: "linear",
+                                        title: {
+                                            display: true,
+                                            text: "Roast Time (s)",
+                                        },
+                                    },
+                                    pct: {
+                                        position: "left",
+                                        min: 0,
+                                        max: 100,
+                                        title: {
+                                            display: true,
+                                            text: "Heater (%)",
+                                        },
+                                    },
+                                    err: {
+                                        position: "right",
+                                        grid: { drawOnChartArea: false },
+                                        title: {
+                                            display: true,
+                                            text: "Temp - Setpoint (°C)",
+                                        },
+                                    },
+                                },
+                            }}
+                        />
+                    </Box>
+                </Stack>
+            ) : (
+                <Typography variant="body2" color="text.secondary">
+                    Start live telemetry above to view Live RoR, DTR %, Reference
+                    Roast overlay, and PID-J heater smoothness in real time.
+                </Typography>
+            )}
+        </Paper>
+    );
+}
