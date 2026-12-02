@@ -1954,9 +1954,19 @@ export default function App({
                             ? n
                             : null;
                     };
+                    const rawTempAbove = toNumOrNull(
+                        raw.tempAbove ?? raw.temp_above,
+                    );
+                    const rawRorAbove = toNumOrNull(
+                        raw.rorAbove ?? raw.ror_above,
+                    );
                     const diagSample: TelemetryLogSample = {
                         roastTimeSeconds: sample.roastTimeSeconds,
                         tempC: sample.beanTempC,
+                        tempAboveC:
+                            rawTempAbove !== null ? rawTempAbove / 10 : null,
+                        rorAbove:
+                            rawRorAbove !== null ? rawRorAbove / 10 : null,
                         setpointC: sample.setpointC,
                         heaterPct: toNumOrNull(raw.heater),
                         fanRaw: sample.fanRaw,

@@ -151,6 +151,26 @@ export function SmoothnessDiagnosticsCard({
             },
         ];
 
+        if (
+            samples.some(
+                (s) => s.tempAboveC !== null && s.tempAboveC > 0,
+            )
+        ) {
+            datasets.push({
+                label: `Upper Probe / Exhaust (°${tempUnit})`,
+                data: samples
+                    .filter((s) => s.tempAboveC !== null && s.tempAboveC > 0)
+                    .map((s) => ({
+                        x: s.roastTimeSeconds,
+                        y: toDisplayTemp(s.tempAboveC as number),
+                    })),
+                borderColor: "#7b1fa2",
+                borderWidth: 2,
+                pointRadius: 0,
+                yAxisID: "temp",
+            });
+        }
+
         if (referenceLog) {
             datasets.push({
                 label: `Reference: ${referenceLog.profileName} (°${tempUnit})`,
@@ -265,6 +285,23 @@ export function SmoothnessDiagnosticsCard({
                 <Chip
                     color="primary"
                     label={`Live RoR: ${currentRor !== null ? `${toDisplayRor(currentRor).toFixed(1)}°${tempUnit}/min` : "—"}`}
+                />
+                <Chip
+                    color={
+                        latest?.tempAboveC && latest.tempAboveC > 0
+                            ? "secondary"
+                            : "default"
+                    }
+                    variant={
+                        latest?.tempAboveC && latest.tempAboveC > 0
+                            ? "filled"
+                            : "outlined"
+                    }
+                    label={`Upper Probe (temp_above): ${
+                        latest?.tempAboveC && latest.tempAboveC > 0
+                            ? `${toDisplayTemp(latest.tempAboveC).toFixed(1)}°${tempUnit}`
+                            : "0.0 (inactive)"
+                    }`}
                 />
                 <Chip
                     color={dtrPct !== null ? "secondary" : "default"}

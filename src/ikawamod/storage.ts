@@ -64,6 +64,7 @@ export function exportRoastLogCsv(log: SavedRoastLog): string {
     const header = [
         "time_s",
         "temp_c",
+        "temp_above_c",
         "setpoint_c",
         "error_c",
         "heater_pct",
@@ -82,6 +83,7 @@ export function exportRoastLogCsv(log: SavedRoastLog): string {
         [
             s.roastTimeSeconds.toFixed(1),
             s.tempC.toFixed(2),
+            s.tempAboveC !== null ? s.tempAboveC.toFixed(2) : "",
             s.setpointC.toFixed(2),
             (s.tempC - s.setpointC).toFixed(2),
             s.heaterPct ?? "",

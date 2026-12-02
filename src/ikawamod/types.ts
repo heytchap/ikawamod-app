@@ -3,6 +3,8 @@ import type { IkawaProfile, Point } from "../types/profile";
 export interface TelemetryLogSample {
     roastTimeSeconds: number;
     tempC: number;
+    tempAboveC: number | null;
+    rorAbove: number | null;
     setpointC: number;
     heaterPct: number | null;
     fanRaw: number;
