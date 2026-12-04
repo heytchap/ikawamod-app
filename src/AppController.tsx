@@ -433,7 +433,14 @@ export default function App({
     >("builder");
     const [libraryProfiles, setLibraryProfiles] = useState<LibraryProfile[]>(() => {
         const saved = loadLibraryProfiles();
-        return saved.length > 0 ? saved : STARTER_LIBRARY_PROFILES;
+        if (saved.length === 0) return STARTER_LIBRARY_PROFILES;
+        const existingIds = new Set(saved.map((p) => p.id));
+        const missingStarters = STARTER_LIBRARY_PROFILES.filter(
+            (p) => !existingIds.has(p.id),
+        );
+        return missingStarters.length > 0
+            ? [...missingStarters, ...saved]
+            : saved;
     });
     const [roastLogs, setRoastLogs] = useState<SavedRoastLog[]>(() =>
         loadRoastLogs(),

@@ -1,6 +1,46 @@
-import type { LibraryProfile } from "./types";
+import { compileBurnerStepsToProfile } from "./algorithms";
+import type { BurnerBuilderSpec, LibraryProfile } from "./types";
+
+const WASHED_LIGHT_ESPRESSO_SPEC: BurnerBuilderSpec = {
+  kind: "burner",
+  name: "Washed Light Espresso (Stepped)",
+  ambientTempC: 22,
+  chargeTempC: 155,
+  thermalTauSeconds: 55,
+  cooldownSeconds: 90,
+  steps: [
+    { id: "wle1", label: "Drying", heatPowerPct: 78, fanPercent: 76, durationSeconds: 105 },
+    { id: "wle2", label: "Maillard", heatPowerPct: 88, fanPercent: 76, durationSeconds: 105 },
+    { id: "wle3", label: "Pre-1C", heatPowerPct: 93, fanPercent: 76, durationSeconds: 80 },
+    { id: "wle4", label: "Dev Coast", heatPowerPct: 95, fanPercent: 76, durationSeconds: 75 },
+  ],
+  dropTrigger: {
+    mode: "after_1c",
+    totalTimeSeconds: 345,
+    firstCrackSeconds: 290,
+    afterFirstCrackSeconds: 55,
+    targetTempC: 244,
+  },
+};
+
+const WASHED_LIGHT_ESPRESSO_PROFILE: LibraryProfile = {
+  id: "starter_stepped_washed_light_espresso",
+  name: "Washed Light Espresso (Stepped)",
+  folder: "Stepped Burner",
+  tags: ["burner", "stepped", "espresso", "light", "washed", "starter"],
+  beanOrigin: "Washed Single Origin",
+  beanProcess: "Washed",
+  batchGrams: 50,
+  notes:
+    "50g washed light espresso stepped-burner preset: 155°C charge, steady 76% fan, 4 monotonic power steps (78→88→93→95%), 1C ~4:50, 55s dev → drop ~5:45 @ 244°C (~15.9% DTR). Pre-heat chamber before roasting.",
+  createdAt: "2026-12-04T00:00:00.000Z",
+  updatedAt: "2026-12-04T00:00:00.000Z",
+  profile: compileBurnerStepsToProfile(WASHED_LIGHT_ESPRESSO_SPEC).profile,
+  builderSpec: WASHED_LIGHT_ESPRESSO_SPEC,
+};
 
 export const STARTER_LIBRARY_PROFILES: LibraryProfile[] = [
+  WASHED_LIGHT_ESPRESSO_PROFILE,
   {
     "id": "starter_hb_las_palmas",
     "name": "EXU1 Las Palmas (145-245 D610)",
