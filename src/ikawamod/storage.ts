@@ -21,7 +21,8 @@ export function saveDateFormat(fmt: DateFormatStyle): void {
 }
 
 export function loadWarmupProfileId(): string {
-    return localStorage.getItem(WARMUP_ID_KEY) || "";
+    const v = localStorage.getItem(WARMUP_ID_KEY);
+    return v !== null ? v : "starter_hb_gdm528_warmup";
 }
 
 export function saveWarmupProfileId(id: string): void {

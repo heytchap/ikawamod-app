@@ -2,6 +2,198 @@ import type { LibraryProfile } from "./types";
 
 export const STARTER_LIBRARY_PROFILES: LibraryProfile[] = [
   {
+    "id": "starter_hb_las_palmas",
+    "name": "EXU1 Las Palmas (145-245 D610)",
+    "folder": "Community (Home-Barista)",
+    "tags": [
+      "community",
+      "filter",
+      "beandecoder",
+      "starter"
+    ],
+    "beanOrigin": "",
+    "beanProcess": "",
+    "batchGrams": 50,
+    "notes": "Community profile from Home-Barista beandecoder thread",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "profile": {
+      "version": 1,
+      "profile_name": "EXU1 Las Palmas (145-245 D610)",
+      "curve_points": [
+        {
+          "x": 0,
+          "y": 500
+        },
+        {
+          "x": 300,
+          "y": 1450
+        },
+        {
+          "x": 1160,
+          "y": 2038
+        },
+        {
+          "x": 2030,
+          "y": 2398
+        },
+        {
+          "x": 2900,
+          "y": 2530
+        },
+        {
+          "x": 3160,
+          "y": 2525
+        },
+        {
+          "x": 3430,
+          "y": 2498
+        },
+        {
+          "x": 3700,
+          "y": 2450
+        }
+      ],
+      "annotations": [
+        {
+          "x": 0,
+          "y": 204
+        },
+        {
+          "x": 3700,
+          "y": 204
+        }
+      ],
+      "meta_points": [
+        {
+          "x": 4300,
+          "y": 179
+        }
+      ],
+      "metadata": {}
+    }
+  },
+  {
+    "id": "starter_hb_gdm528_warmup",
+    "name": "GDM528 Fast Warm-Up",
+    "folder": "Warmup & Utility",
+    "tags": [
+      "warmup",
+      "gdm528",
+      "utility",
+      "starter"
+    ],
+    "beanOrigin": "",
+    "beanProcess": "",
+    "batchGrams": 50,
+    "notes": "Shaves ~3 min off cold chamber warm-up before first roast",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "profile": {
+      "version": 1,
+      "profile_name": "GDM528 Fast Warm-Up",
+      "curve_points": [
+        {
+          "x": 0,
+          "y": 500
+        },
+        {
+          "x": 1200,
+          "y": 2500
+        },
+        {
+          "x": 3009,
+          "y": 2599
+        }
+      ],
+      "annotations": [
+        {
+          "x": 0,
+          "y": 205
+        },
+        {
+          "x": 3009,
+          "y": 206
+        }
+      ],
+      "meta_points": [
+        {
+          "x": 3721,
+          "y": 177
+        }
+      ],
+      "metadata": {}
+    }
+  },
+  {
+    "id": "starter_hb_gdm528_ror",
+    "name": "GDM528 6-Point Declining RoR Base",
+    "folder": "Community (Home-Barista)",
+    "tags": [
+      "gdm528",
+      "ror",
+      "community",
+      "starter"
+    ],
+    "beanOrigin": "",
+    "beanProcess": "",
+    "batchGrams": 50,
+    "notes": "GDM528 Home-Barista editable 6-point declining RoR base profile",
+    "createdAt": "2026-01-01T00:00:00.000Z",
+    "updatedAt": "2026-01-01T00:00:00.000Z",
+    "profile": {
+      "version": 1,
+      "profile_name": "GDM528 6-Point Declining RoR Base",
+      "curve_points": [
+        {
+          "x": 0,
+          "y": 500
+        },
+        {
+          "x": 301,
+          "y": 1698
+        },
+        {
+          "x": 1200,
+          "y": 2007
+        },
+        {
+          "x": 2104,
+          "y": 2260
+        },
+        {
+          "x": 2995,
+          "y": 2451
+        },
+        {
+          "x": 3901,
+          "y": 2559
+        },
+        {
+          "x": 4801,
+          "y": 2616
+        }
+      ],
+      "annotations": [
+        {
+          "x": 0,
+          "y": 205
+        },
+        {
+          "x": 4801,
+          "y": 206
+        }
+      ],
+      "meta_points": [
+        {
+          "x": 5513,
+          "y": 177
+        }
+      ],
+      "metadata": {}
+    }
+  },
+  {
     "id": "starter_natural_espresso_dark_high_hr9vmfvzmdheax8ygnes",
     "name": "Natural Espresso Dark (High Dev)",
     "folder": "Natural Espresso",

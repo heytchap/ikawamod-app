@@ -87,7 +87,26 @@ export interface BurnerBuilderSpec {
     dropTrigger: DropTrigger;
 }
 
-export type BuilderSpec = RoRBuilderSpec | BurnerBuilderSpec;
+export interface GdmBuilderSpec {
+    kind: "gdm";
+    name: string;
+    /** Curve curvature k in [0, 10]: 0 = straight line, 10 = flattens at drop */
+    curveK: number;
+    /** Start inlet temp (°C) at startTimeSeconds (typically 30s) */
+    startTempC: number;
+    /** First ramp time in seconds (>= 30s recommended to avoid IKAWA PID overshoot) */
+    startTimeSeconds: number;
+    /** Stop inlet temp (°C) at dropTimeSeconds */
+    stopTempC: number;
+    /** Total drop time in seconds */
+    dropTimeSeconds: number;
+    /** Constant fan speed (%) */
+    fanPercent: number;
+    cooldownSeconds: number;
+    dropTrigger: DropTrigger;
+}
+
+export type BuilderSpec = RoRBuilderSpec | BurnerBuilderSpec | GdmBuilderSpec;
 
 export type DateFormatStyle = "us" | "uk" | "iso";
 

@@ -293,11 +293,11 @@ export function LibraryPanel({
                             onClick={() => {
                                 onLoadStarterLibrary();
                                 setImportMsg(
-                                    "Loaded all 71 official IKAWA starter profiles into your Library.",
+                                    "Loaded all 74 official & community starter profiles into your Library.",
                                 );
                             }}
                         >
-                            Load 71 Starters
+                            Load 74 Starters
                         </Button>
                         <Button
                             size="small"
@@ -586,7 +586,11 @@ export function LibraryPanel({
                                                                 item.builderSpec
                                                                     .kind === "ror"
                                                                     ? "RoR Segments"
-                                                                    : "Stepped Burner"
+                                                                    : item.builderSpec
+                                                                            .kind ===
+                                                                        "gdm"
+                                                                      ? "GDM528 Curve"
+                                                                      : "Stepped Burner"
                                                             }
                                                         />
                                                     )}

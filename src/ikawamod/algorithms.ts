@@ -11,6 +11,7 @@ import type { IkawaProfile, Point } from "../types/profile";
 import type {
     BurnerBuilderSpec,
     DropTrigger,
+    GdmBuilderSpec,
     RoRBuilderSpec,
     SmoothnessMetrics,
     TelemetryLogSample,
@@ -373,6 +374,116 @@ export function compileBurnerStepsToProfile(
         ),
         warnings,
     };
+}
+
+/**
+ * GDM528 Linearly-Declining RoR Inlet Profile Compiler (Home-Barista V3 formula).
+ *
+ * Splits [t1, t6] into 5 equal intervals with linearly decreasing slope factors:
+ *   (1 + k/10), (1 + k/20), 1, (1 - k/20), (1 - k/10)
+ * Starts at (0s, 50°C) -> (t1, T1) with t1 >= 30s to prevent IKAWA PID overshoot.
+ */
+export function compileGdmToProfile(spec: GdmBuilderSpec): CompiledCurveResult {
+    const warnings: string[] = [];
+    const k = clamp(spec.curveK, 0, 10);
+    const t1 = clamp(Math.round(spec.startTimeSeconds), 20, 120);
+    if (t1 < 30) {
+        warnings.push(
+            "Start time < 30s can occasionally cause IKAWA PID overshoot; 30s+ is recommended.",
+        );
+    }
+    const t6 = clamp(Math.round(spec.dropTimeSeconds), t1 + 50, MAX_ROAST_SECONDS);
+    const T1 = clamp(spec.startTempC, 80, MAX_TEMP_CELSIUS);
+    const T6 = clamp(spec.stopTempC, T1, MAX_TEMP_CELSIUS);
+    const fanPct = clamp(spec.fanPercent, 35, 100);
+
+    const dt = (t6 - t1) / 5;
+    const avgSlope = (T6 - T1) / (t6 - t1);
+    const factors = [1 + k / 10, 1 + k / 20, 1, 1 - k / 20, 1 - k / 10];
+
+    const keyPts: { t: number; tempC: number }[] = [
+        { t: 0, tempC: 50 },
+        { t: t1, tempC: T1 },
+    ];
+    let curT = t1;
+    let curTemp = T1;
+    for (let i = 0; i < 5; i++) {
+        curT += dt;
+        curTemp = i === 4 ? T6 : curTemp + dt * factors[i] * avgSlope;
+        keyPts.push({
+            t: Math.round(curT * 10) / 10,
+            tempC: clamp(curTemp, 50, MAX_TEMP_CELSIUS),
+        });
+    }
+
+    // Build dense runway series for smooth preview & drop resolution
+    const runwayTempSeries: { t: number; tempC: number }[] = [];
+    const runwayFanSeries: { t: number; fanPct: number }[] = [];
+    for (let i = 0; i < keyPts.length - 1; i++) {
+        const a = keyPts[i];
+        const b = keyPts[i + 1];
+        const steps = Math.max(2, Math.round((b.t - a.t) / 5));
+        for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
+            const frac = s / steps;
+            runwayTempSeries.push({
+                t: a.t + frac * (b.t - a.t),
+                tempC: a.tempC + frac * (b.tempC - a.tempC),
+            });
+            runwayFanSeries.push({
+                t: a.t + frac * (b.t - a.t),
+                fanPct,
+            });
+        }
+    }
+
+    const dropT = resolveDropTime(runwayTempSeries, spec.dropTrigger);
+    const dropTempC = interpolateSeries(
+        runwayTempSeries.map((p) => ({ t: p.t, val: p.tempC })),
+        dropT,
+    );
+
+    const compiledTemp = [
+        ...keyPts.filter((p) => p.t < dropT).map((p) => ({ t: p.t, val: p.tempC })),
+        { t: dropT, val: dropTempC },
+    ];
+    const compiledFan = [
+        { t: 0, val: fanPct },
+        { t: dropT, val: fanPct },
+    ];
+
+    return {
+        runwayTempSeries,
+        runwayFanSeries,
+        effectiveDropTimeSeconds: dropT,
+        effectiveDropTempC: dropTempC,
+        profile: buildIkawaProfile(
+            spec.name,
+            compiledTemp,
+            compiledFan,
+            spec.cooldownSeconds,
+        ),
+        warnings,
+    };
+}
+
+/**
+ * Compute Area Under the Curve (AUC) in °C·min above a base threshold (default 110°C / 230°F, Artisan convention).
+ */
+export function computeAucCMin(
+    series: { t: number; tempC: number }[],
+    baseTempC = 110,
+): number {
+    if (series.length < 2) return 0;
+    let areaCSec = 0;
+    for (let i = 1; i < series.length; i++) {
+        const a = series[i - 1];
+        const b = series[i];
+        const dt = b.t - a.t;
+        if (dt <= 0) continue;
+        const avgExcess = Math.max(0, (a.tempC + b.tempC) / 2 - baseTempC);
+        areaCSec += avgExcess * dt;
+    }
+    return areaCSec / 60;
 }
 
 /**

@@ -27,7 +27,9 @@ import { Line } from "react-chartjs-2";
 import type { IkawaProfile } from "../types/profile";
 import {
     compileBurnerStepsToProfile,
+    compileGdmToProfile,
     compileRoRSegmentsToProfile,
+    computeAucCMin,
     computeBatchAmbientOffsetC,
     estimateVirtualBeanCurve,
 } from "./algorithms";
@@ -36,6 +38,7 @@ import type {
     BurnerBuilderSpec,
     DropTrigger,
     DropTriggerMode,
+    GdmBuilderSpec,
     RoRBuilderSpec,
 } from "./types";
 
@@ -93,6 +96,25 @@ const DEFAULT_BURNER_SPEC: BurnerBuilderSpec = {
     },
 };
 
+const DEFAULT_GDM_SPEC: GdmBuilderSpec = {
+    kind: "gdm",
+    name: "GDM528 Declining-RoR",
+    curveK: 6,
+    startTempC: 165,
+    startTimeSeconds: 30,
+    stopTempC: 255,
+    dropTimeSeconds: 360,
+    fanPercent: 80,
+    cooldownSeconds: 90,
+    dropTrigger: {
+        mode: "none",
+        totalTimeSeconds: 360,
+        firstCrackSeconds: 300,
+        afterFirstCrackSeconds: 45,
+        targetTempC: 245,
+    },
+};
+
 function formatSec(sec: number): string {
     const m = Math.floor(sec / 60);
     const s = Math.round(sec % 60);
@@ -109,14 +131,17 @@ export function PrecisionBuilderPanel({
     onSaveToLibrary,
     onSendToRoaster,
 }: PrecisionBuilderPanelProps) {
-    const [mode, setMode] = useState<"ror" | "burner">(
-        initialSpec?.kind ?? "ror",
+    const [mode, setMode] = useState<"ror" | "burner" | "gdm">(
+        initialSpec?.kind ?? "gdm",
     );
     const [rorSpec, setRorSpec] = useState<RoRBuilderSpec>(
         initialSpec?.kind === "ror" ? initialSpec : DEFAULT_ROR_SPEC,
     );
     const [burnerSpec, setBurnerSpec] = useState<BurnerBuilderSpec>(
         initialSpec?.kind === "burner" ? initialSpec : DEFAULT_BURNER_SPEC,
+    );
+    const [gdmSpec, setGdmSpec] = useState<GdmBuilderSpec>(
+        initialSpec?.kind === "gdm" ? initialSpec : DEFAULT_GDM_SPEC,
     );
     const [constantFanLock, setConstantFanLock] = useState<boolean>(true);
     const [steadyFanPercent, setSteadyFanPercent] = useState<number>(75);
@@ -164,14 +189,28 @@ export function PrecisionBuilderPanel({
         [burnerSpec, constantFanLock, steadyFanPercent],
     );
 
+    const effectiveGdmSpec: GdmBuilderSpec = useMemo(
+        () =>
+            constantFanLock
+                ? { ...gdmSpec, fanPercent: steadyFanPercent }
+                : gdmSpec,
+        [gdmSpec, constantFanLock, steadyFanPercent],
+    );
+
     const activeSpec: BuilderSpec =
-        mode === "ror" ? effectiveRorSpec : effectiveBurnerSpec;
+        mode === "ror"
+            ? effectiveRorSpec
+            : mode === "burner"
+              ? effectiveBurnerSpec
+              : effectiveGdmSpec;
 
     const compiled = useMemo(() => {
         const base =
             mode === "ror"
                 ? compileRoRSegmentsToProfile(effectiveRorSpec)
-                : compileBurnerStepsToProfile(effectiveBurnerSpec);
+                : mode === "burner"
+                  ? compileBurnerStepsToProfile(effectiveBurnerSpec)
+                  : compileGdmToProfile(effectiveGdmSpec);
         if (Math.abs(envOffsetC) < 0.05) return base;
         const deltaRaw = Math.round(envOffsetC * 10);
         return {
@@ -221,13 +260,29 @@ export function PrecisionBuilderPanel({
                 ...prev,
                 dropTrigger: { ...prev.dropTrigger, ...patch },
             }));
-        } else {
+        } else if (mode === "burner") {
             setBurnerSpec((prev) => ({
+                ...prev,
+                dropTrigger: { ...prev.dropTrigger, ...patch },
+            }));
+        } else {
+            setGdmSpec((prev) => ({
                 ...prev,
                 dropTrigger: { ...prev.dropTrigger, ...patch },
             }));
         }
     };
+
+    const estAucCMin = useMemo(
+        () =>
+            computeAucCMin(
+                virtualBeanSeries
+                    .filter((p) => p.t <= compiled.effectiveDropTimeSeconds)
+                    .map((p) => ({ t: p.t, tempC: p.beanTempC })),
+                110,
+            ),
+        [virtualBeanSeries, compiled.effectiveDropTimeSeconds],
+    );
 
     const chartData = useMemo(() => {
         const dropT = compiled.effectiveDropTimeSeconds;
@@ -341,6 +396,9 @@ export function PrecisionBuilderPanel({
                             value={mode}
                             onChange={(_, v) => v && setMode(v)}
                         >
+                            <ToggleButton value="gdm">
+                                GDM528 Curve
+                            </ToggleButton>
                             <ToggleButton value="ror">
                                 <ShowChartIcon fontSize="small" sx={{ mr: 0.75 }} />
                                 RoR Segments
@@ -400,6 +458,11 @@ export function PrecisionBuilderPanel({
                     <Chip
                         variant="outlined"
                         label={`Compiled: ${compiled.profile.curve_points.length} temp pts / ${compiled.profile.annotations.length} fan pts`}
+                    />
+                    <Chip
+                        variant="outlined"
+                        color="secondary"
+                        label={`Est. Bean AUC: ${Math.round(estAucCMin)}°C·min`}
                     />
                     <Box sx={{ flexGrow: 1 }} />
                     <Button
@@ -685,7 +748,109 @@ export function PrecisionBuilderPanel({
             </Paper>
 
             {/* Mode-Specific Controls */}
-            {mode === "ror" ? (
+            {mode === "gdm" ? (
+                <Paper variant="outlined" sx={{ p: 2 }}>
+                    <Typography variant="subtitle1" fontWeight={700} gutterBottom>
+                        GDM528 Declining-RoR Inlet Generator
+                    </Typography>
+                    <Typography variant="body2" color="text.secondary" sx={{ mb: 2 }}>
+                        4-input parametric curve producing a linearly declining inlet
+                        RoR from 0:30 to drop (Curve 0 = straight line, 10 = flat
+                        finish).
+                    </Typography>
+                    <Stack
+                        direction={{ xs: "column", sm: "row" }}
+                        spacing={1.5}
+                        flexWrap="wrap"
+                        useFlexGap
+                    >
+                        <TextField
+                            size="small"
+                            label="Profile Name"
+                            value={gdmSpec.name}
+                            onChange={(e) =>
+                                setGdmSpec({ ...gdmSpec, name: e.target.value })
+                            }
+                            sx={{ minWidth: 210, flexGrow: 1 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label="Curve (0-10)"
+                            inputProps={{ min: 0, max: 10, step: 0.5 }}
+                            value={gdmSpec.curveK}
+                            onChange={(e) =>
+                                setGdmSpec({
+                                    ...gdmSpec,
+                                    curveK: Math.min(
+                                        10,
+                                        Math.max(0, Number(e.target.value) || 0),
+                                    ),
+                                })
+                            }
+                            sx={{ width: 120 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label="Start Time (s)"
+                            value={gdmSpec.startTimeSeconds}
+                            onChange={(e) =>
+                                setGdmSpec({
+                                    ...gdmSpec,
+                                    startTimeSeconds:
+                                        Number(e.target.value) || 30,
+                                })
+                            }
+                            sx={{ width: 125 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label={`Start Temp (°${tempUnit})`}
+                            value={Math.round(toDisplayTemp(gdmSpec.startTempC))}
+                            onChange={(e) =>
+                                setGdmSpec({
+                                    ...gdmSpec,
+                                    startTempC: fromDisplayTemp(
+                                        Number(e.target.value) || 165,
+                                    ),
+                                })
+                            }
+                            sx={{ width: 140 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label={`Stop Temp (°${tempUnit})`}
+                            value={Math.round(toDisplayTemp(gdmSpec.stopTempC))}
+                            onChange={(e) =>
+                                setGdmSpec({
+                                    ...gdmSpec,
+                                    stopTempC: fromDisplayTemp(
+                                        Number(e.target.value) || 255,
+                                    ),
+                                })
+                            }
+                            sx={{ width: 140 }}
+                        />
+                        <TextField
+                            size="small"
+                            type="number"
+                            label="Drop Time (s)"
+                            value={gdmSpec.dropTimeSeconds}
+                            onChange={(e) =>
+                                setGdmSpec({
+                                    ...gdmSpec,
+                                    dropTimeSeconds:
+                                        Number(e.target.value) || 360,
+                                })
+                            }
+                            sx={{ width: 125 }}
+                        />
+                    </Stack>
+                </Paper>
+            ) : mode === "ror" ? (
                 <Paper variant="outlined" sx={{ p: 2 }}>
                     <Stack
                         direction={{ xs: "column", sm: "row" }}
