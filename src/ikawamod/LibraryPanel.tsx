@@ -25,6 +25,7 @@ import { Line } from "react-chartjs-2";
 import type { IkawaProfile } from "../types/profile";
 import {
     exportLibraryJson,
+    exportRoastLogArtisanAlog,
     exportRoastLogCsv,
     formatExactDateTime,
     parseLibraryJson,
@@ -189,6 +190,17 @@ export function LibraryPanel({
         const a = document.createElement("a");
         a.href = url;
         a.download = `${log.profileName.replace(/[^a-z0-9_-]/gi, "_")}-${log.roastedAt.slice(0, 10)}.csv`;
+        a.click();
+        URL.revokeObjectURL(url);
+    };
+
+    const handleDownloadAlog = (log: SavedRoastLog) => {
+        const alog = exportRoastLogArtisanAlog(log);
+        const blob = new Blob([alog], { type: "application/json" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${log.profileName.replace(/[^a-z0-9_-]/gi, "_")}-${log.roastedAt.slice(0, 10)}.alog`;
         a.click();
         URL.revokeObjectURL(url);
     };
@@ -983,6 +995,14 @@ export function LibraryPanel({
                                             onClick={() => handleDownloadCsv(log)}
                                         >
                                             CSV
+                                        </Button>
+                                        <Button
+                                            size="small"
+                                            variant="outlined"
+                                            startIcon={<DownloadIcon />}
+                                            onClick={() => handleDownloadAlog(log)}
+                                        >
+                                            Artisan .alog
                                         </Button>
                                         <IconButton
                                             size="small"

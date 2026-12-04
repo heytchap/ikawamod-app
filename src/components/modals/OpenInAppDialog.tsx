@@ -1,3 +1,5 @@
+import { useEffect, useState } from "react";
+import QRCode from "qrcode";
 import Accordion from "@mui/material/Accordion";
 import AccordionDetails from "@mui/material/AccordionDetails";
 import AccordionSummary from "@mui/material/AccordionSummary";
@@ -91,6 +93,25 @@ export function OpenInAppDialog({
 }: OpenInAppDialogProps) {
     const canShowBle = bleEnabled && bleSupported;
     const actionButtonSx = { minHeight: 56 };
+    const [qrDataUrl, setQrDataUrl] = useState<string>("");
+
+    useEffect(() => {
+        if (!open || !openInAppUrl) {
+            setQrDataUrl("");
+            return;
+        }
+        let cancelled = false;
+        QRCode.toDataURL(openInAppUrl, { width: 200, margin: 1 })
+            .then((url) => {
+                if (!cancelled) setQrDataUrl(url);
+            })
+            .catch(() => {
+                if (!cancelled) setQrDataUrl("");
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [open, openInAppUrl]);
 
     return (
         <Dialog open={open} onClose={onClose} maxWidth="md" fullWidth>
@@ -262,6 +283,42 @@ export function OpenInAppDialog({
                                 >
                                     Link source: {openInAppSource}
                                 </Typography>
+                            )}
+
+                            {qrDataUrl && (
+                                <Box
+                                    sx={{
+                                        pt: 1,
+                                        display: "flex",
+                                        flexDirection: "column",
+                                        alignItems: "center",
+                                        gap: 1,
+                                    }}
+                                >
+                                    <Box
+                                        component="img"
+                                        src={qrDataUrl}
+                                        alt="IKAWA Profile QR Code"
+                                        sx={{
+                                            width: 168,
+                                            height: 168,
+                                            borderRadius: 1,
+                                            border: "1px solid",
+                                            borderColor: "divider",
+                                            bgcolor: "#fff",
+                                            p: 0.5,
+                                        }}
+                                    />
+                                    <Button
+                                        size="small"
+                                        variant="text"
+                                        component="a"
+                                        href={qrDataUrl}
+                                        download="ikawa-profile-qr.png"
+                                    >
+                                        Download QR PNG (Bag Label)
+                                    </Button>
+                                </Box>
                             )}
                         </Stack>
                     </SectionCard>

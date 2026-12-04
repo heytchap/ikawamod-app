@@ -6,6 +6,11 @@ import Tab from "@mui/material/Tab";
 import Tabs from "@mui/material/Tabs";
 import { BlePanel } from "./components/sections/BlePanel";
 import { LibraryPanel } from "./ikawamod/LibraryPanel";
+import {
+    INSPECTABLE_SETTINGS,
+    PidInspectorCard,
+    type ReadSettingEntry,
+} from "./ikawamod/PidInspectorCard";
 import { PrecisionBuilderPanel } from "./ikawamod/PrecisionBuilderPanel";
 import { SmoothnessDiagnosticsCard } from "./ikawamod/SmoothnessDiagnosticsCard";
 import { computeSmoothnessMetrics } from "./ikawamod/algorithms";
@@ -2602,6 +2607,58 @@ export default function App({
                         onClearSamples={() => {
                             setDiagnosticSamples([]);
                             setFirstCrackSeconds(null);
+                        }}
+                    />
+                    <PidInspectorCard
+                        bleConnected={bleConnected}
+                        bleBusy={bleBusy}
+                        deviceName={bleDeviceName}
+                        onReadAllSettings={async () => {
+                            const client = ikawaClientRef.current;
+                            if (!client || !client.isConnected()) return [];
+                            const results: ReadSettingEntry[] = [];
+                            await queueBleCommand({
+                                pauseTelemetry: true,
+                                task: async () => {
+                                    for (const item of INSPECTABLE_SETTINGS) {
+                                        try {
+                                            const resp = await client.getSetting(
+                                                item.id,
+                                                { timeoutMs: 2500 },
+                                            );
+                                            const sg = resp.respSettingGet as
+                                                | Record<string, unknown>
+                                                | undefined;
+                                            const raw =
+                                                sg?.valU32 ??
+                                                sg?.val_u32 ??
+                                                sg?.valU32Float ??
+                                                sg?.val_u32_float ??
+                                                sg?.value ??
+                                                sg?.field ??
+                                                null;
+                                            results.push({
+                                                id: item.id,
+                                                name: item.name,
+                                                desc: item.desc,
+                                                rawValue:
+                                                    raw !== null &&
+                                                    Number.isFinite(Number(raw))
+                                                        ? Number(raw)
+                                                        : null,
+                                            });
+                                        } catch {
+                                            results.push({
+                                                id: item.id,
+                                                name: item.name,
+                                                desc: item.desc,
+                                                rawValue: null,
+                                            });
+                                        }
+                                    }
+                                },
+                            });
+                            return results;
                         }}
                     />
                 </>

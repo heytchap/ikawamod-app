@@ -152,3 +152,50 @@ export function exportRoastLogCsv(log: SavedRoastLog): string {
     );
     return [header, ...rows].join("\n");
 }
+
+/**
+ * Export a saved roast log in Artisan Scope's native `.alog` format (Python-dict compatible JSON/literal).
+ */
+export function exportRoastLogArtisanAlog(log: SavedRoastLog): string {
+    const timex = log.samples.map((s) => Number(s.roastTimeSeconds.toFixed(1)));
+    const temp1 = log.samples.map((s) => Number(s.tempC.toFixed(2))); // ET / Inlet
+    const temp2 = log.samples.map((s) =>
+        s.tempAboveC !== null && s.tempAboveC > 0
+            ? Number(s.tempAboveC.toFixed(2))
+            : Number(s.tempC.toFixed(2)),
+    );
+    const fcIdx =
+        log.firstCrackSeconds !== null
+            ? log.samples.findIndex(
+                  (s) => s.roastTimeSeconds >= log.firstCrackSeconds!,
+              )
+            : -1;
+    const dropIdx = Math.max(0, log.samples.length - 1);
+
+    const alogObj = {
+        recording_version: "2.8.4",
+        title: log.profileName,
+        beans: log.beanOrigin || log.profileName,
+        roastdate: log.roastedAt.slice(0, 10),
+        roasttime: log.roastedAt.slice(11, 19),
+        roastertype: "IKAWA Home (ikawamod-app)",
+        weight: [log.batchGrams || 50, log.roastedGrams ?? 0, "g"],
+        mode: "C",
+        roastingnotes: log.notes || "",
+        timex,
+        temp1,
+        temp2,
+        timeindex: [0, 0, fcIdx >= 0 ? fcIdx : 0, 0, 0, 0, dropIdx, 0],
+        flavors: [5, 5, 5, 5, 5, 5, 5, 5, 5],
+        extradevices: [25],
+        extraname1: ["Heater %"],
+        extraname2: ["Fan %"],
+        extratimex: [timex],
+        extratemp1: [log.samples.map((s) => s.heaterPct ?? 0)],
+        extratemp2: [
+            log.samples.map((s) => Number(((s.fanRaw / 255) * 100).toFixed(1))),
+        ],
+    };
+
+    return JSON.stringify(alogObj, null, 2);
+}
